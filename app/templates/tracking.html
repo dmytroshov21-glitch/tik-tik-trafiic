@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}Трекінг{% endblock %}
+{% block content %}
+<div class="phead" style="margin-bottom:10px">
+  <div><h1>Трекінг і метрики</h1><p class="sub">Трекінг-посилання, CPA-постбеки й історія метрик.</p></div>
+  <form method="post" action="/metrics/snapshot"><button class="btn">✦ Знімок метрик</button></form>
+</div>
+
+<div class="kpi-row">
+  <div class="kpi"><b>{{ totals.views }}</b><span>перегляди</span></div>
+  <div class="kpi"><b>{{ totals.clicks }}</b><span>кліки</span></div>
+  <div class="kpi"><b>{{ totals.leads }}</b><span>ліди</span></div>
+  <div class="kpi"><b>${{ totals.revenue }}</b><span>дохід</span></div>
+  <div class="kpi"><b>{{ snapshots }}</b><span>знімків</span></div>
+</div>
+
+<div class="panel">
+  <h2>CPA-постбек</h2>
+  <p class="hint">Встав цей URL у CPA-мережі як postback — вона битиме його при конверсії, і ми зарахуємо лід/дохід потрібному посту. Замінники <code>{POST_ID}</code> і <code>{PAYOUT}</code> мережа підставить сама.</p>
+  <div class="setup-help" style="margin-bottom:12px"><code id="pb">{{ postback_url }}</code> <button class="mini" onclick="copyText('pb', this)">копіювати</button></div>
+  <p class="hint">Події: <code>event=lead</code> / <code>sale</code> / <code>dep</code> (дохід), <code>event=click</code>. Для продакшну URL має бути публічним (домен або ngrok), а не 127.0.0.1.</p>
+  <form method="post" action="/tracking/token" class="form">
+    <label class="wide">Секретний токен постбека (необов'язково, захист від накрутки)<input name="postback_token" value="{{ token }}" placeholder="будь-який секрет"></label>
+    <button type="submit">Зберегти токен</button>
+  </form>
+</div>
+
+<h2>Трекінг-посилання постів <span class="count">{{ rows|length }}</span></h2>
+{% if rows %}
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Акаунт</th><th>Офер</th><th>Перегл.</th><th>Кліки</th><th>Ліди</th><th>Утрим.</th><th>Дохід</th><th>Трекінг-лінк</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="dim">{{ r.id }}</td><td>{{ r.account }}</td><td>{{ r.offer }}</td>
+    <td>{{ r.views }}</td><td>{{ r.clicks }}</td><td>{{ r.leads }}</td>
+    <td class="dim">{{ r.retention }}%</td><td>${{ r.revenue }}</td>
+    <td><code id="t{{ r.id }}" style="font-size:11px">{{ r.track }}</code> <button class="mini" onclick="copyText('t{{ r.id }}', this)">коп.</button></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Постів ще немає.</p>{% endif %}
+
+<h2>Історія метрик</h2>
+{% if history %}
+<div class="tablewrap"><table>
+  <thead><tr><th>Коли</th><th>Обʼєкт</th><th>Перегл.</th><th>Кліки</th><th>Ліди</th><th>Дохід</th></tr></thead>
+  <tbody>
+  {% for m in history %}
+  <tr><td class="dim">{{ m.ts.strftime('%d.%m %H:%M') }}</td><td class="dim">{{ m.entity_type }} #{{ m.entity_id }}</td>
+    <td>{{ m.views }}</td><td>{{ m.clicks }}</td><td>{{ m.leads }}</td><td>${{ m.revenue }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Знімків ще немає — натисни «Знімок метрик».</p>{% endif %}
+
+<script>
+function copyText(id, btn){
+  const t=document.getElementById(id).textContent;
+  if(navigator.clipboard) navigator.clipboard.writeText(t);
+  const o=btn.textContent; btn.textContent='✓';
+  setTimeout(()=>{ btn.textContent=o; }, 1200);
+}
+</script>
+{% endblock %}

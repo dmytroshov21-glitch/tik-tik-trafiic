@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Задачі{% endblock %}
+{% set smap = {'queued':'s-new','running':'s-warming','done':'s-active','error':'s-banned'} %}
+{% block content %}
+<div class="phead" style="margin-bottom:12px">
+  <div><h1>Задачі та черга</h1><p class="sub">Виконання запланованих і чергових дій на пристроях.</p></div>
+  <div class="row-actions">
+    <form method="post" action="/tasks/autorun">
+      <input type="hidden" name="enabled" value="{{ '0' if autorun else '1' }}">
+      <button class="btn-ghost">{% if autorun %}<span class="livedot"></span>Автозапуск увімк.{% else %}Автозапуск вимкнено{% endif %}</button>
+    </form>
+    <form method="post" action="/tasks/run_all"><button class="btn">▶ Запустити чергу</button></form>
+  </div>
+</div>
+
+<div class="kpi-row">
+  <div class="kpi"><b>{{ counts.get('queued', 0) }}</b><span>у черзі</span></div>
+  <div class="kpi"><b>{{ counts.get('running', 0) }}</b><span>виконується</span></div>
+  <div class="kpi"><b>{{ counts.get('done', 0) }}</b><span>виконано</span></div>
+  <div class="kpi"><b>{{ counts.get('error', 0) }}</b><span>помилки</span></div>
+</div>
+
+<p class="hint">Коли пристрій підключено — дія виконуються наживо; без пристрою — у режимі симуляції (щоб бачити, як черга відпрацьовує).</p>
+
+{% if rows %}
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Акаунт</th><th>Тип</th><th>Креатив</th><th>Коли</th><th>Статус</th><th>Режим</th><th>Результат</th><th></th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td class="dim">{{ r.id }}</td>
+    <td>{{ r.account }}</td>
+    <td>{{ r.type }}</td>
+    <td class="dim">{{ r.creative or '—' }}</td>
+    <td class="dim">{{ r.when }}</td>
+    <td><span class="badge dot {{ smap.get(r.status, 's-new') }}">{{ r.status }}</span></td>
+    <td class="dim">{% if r.mode %}{{ 'наживо' if r.mode=='live' else 'симуляція' }}{% else %}—{% endif %}</td>
+    <td class="dim">{% if r.error %}<span style="color:var(--danger)">{{ r.error }}</span>{% elif r.log %}{{ r.log|join(' · ') }}{% else %}—{% endif %}</td>
+    <td class="r"><div class="row-actions">
+      {% if r.status in ['queued','error'] %}
+      <form method="post" action="/tasks/{{ r.id }}/run"><button class="btn-ghost btn-sm">Виконати</button></form>
+      {% endif %}
+      <form method="post" action="/tasks/{{ r.id }}/delete" onsubmit="return confirm('Видалити задачу?')"><button class="del">×</button></form>
+    </div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+<p class="empty">Задач ще немає. Заплануй пости в <a href="/calendar" style="color:var(--accent)">Планувальнику</a> або завантаж контент під акаунт.</p>
+{% endif %}
+{% endblock %}

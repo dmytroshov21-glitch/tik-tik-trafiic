@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Планувальник{% endblock %}
+{% block content %}
+<div class="phead" style="margin-bottom:12px">
+  <div><h1>Планувальник</h1><p class="sub">{{ total }} запланованих постів · {{ month_name }} {{ year }}</p></div>
+  <div class="row-actions">
+    <a class="btn-ghost" href="/calendar?year={{ prev.y }}&month={{ prev.m }}">‹</a>
+    <a class="btn-ghost" href="/calendar">сьогодні</a>
+    <a class="btn-ghost" href="/calendar?year={{ next.y }}&month={{ next.m }}">›</a>
+  </div>
+</div>
+
+<details class="addform" open>
+  <summary>Запланувати пост</summary>
+  <form method="post" action="/calendar/add" class="form">
+    <label>Акаунт<select name="account_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }} ({{ a.platform }})</option>{% endfor %}</select></label>
+    <label>Креатив<select name="creative_id"><option value="">—</option>{% for c in creatives %}<option value="{{ c.id }}">{{ c.title }}</option>{% endfor %}</select></label>
+    <label>Дата<input type="date" name="day" required></label>
+    <label>Час<input type="time" name="time" value="10:00"></label>
+    <button type="submit">Запланувати</button>
+  </form>
+</details>
+
+<div class="cal-head">
+  {% for d in ['Пн','Вт','Ср','Чт','Пт','Сб','Нд'] %}<div>{{ d }}</div>{% endfor %}
+</div>
+<div class="cal">
+  {% for week in weeks %}
+    {% for d in week %}
+      {% if d == 0 %}
+      <div class="day empty"></div>
+      {% else %}
+      <div class="day {{ 'today' if d==today_day else '' }}">
+        <div class="daynum">{{ d }}</div>
+        {% for it in by_day.get(d, []) %}
+        <div class="sched plat-{{ it.platform }}">
+          <form method="post" action="/tasks/{{ it.id }}/delete" class="sdel"><button class="del sm">×</button></form>
+          <div><span class="st">{{ it.time }}</span> {{ it.account }}</div>
+          <div class="scap">{{ it.creative }}</div>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    {% endfor %}
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}Емулятори{% endblock %}
+{% block content %}
+<h1>Емулятори та машини</h1>
+
+<div class="grid2">
+  <details class="addform" open>
+    <summary>+ Додати машину (хост)</summary>
+    <form method="post" action="/machines/add" class="form">
+      <label>Назва<input name="name" required placeholder="ПК-1 / сервер"></label>
+      <label>Хост<input name="host" value="localhost"></label>
+      <label>Місткість (емул.)<input name="capacity" type="number" value="10"></label>
+      <button type="submit">Додати</button>
+    </form>
+  </details>
+
+  <details class="addform" open>
+    <summary>+ Додати емулятор</summary>
+    <form method="post" action="/emulators/add" class="form">
+      <label>Назва<input name="name" required placeholder="LD-01 / iPhone-01"></label>
+      <label>ОС<select name="os">{% for o in os_types %}<option value="{{ o }}">{{ 'Android' if o=='android' else 'iPhone (iOS)' }}</option>{% endfor %}</select></label>
+      <label>Тип<select name="type">{% for t in emulator_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+      <label>Машина<select name="machine_id"><option value="">—</option>{% for m in machines %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select></label>
+      <label>ADB serial / iOS UDID<input name="adb_serial" placeholder="127.0.0.1:5555 або UDID"></label>
+      <label>Статус<select name="status"><option>offline</option><option>online</option><option>running</option></select></label>
+      <button type="submit">Додати</button>
+    </form>
+  </details>
+</div>
+
+<p class="hint">Кожен пристрій — це окремий «телефон», до якого чіпляєш проксі/VPN і відбиток. Для масштабованої керованої ферми рекомендую <b>redroid</b> (Android у Docker, керується через ADB); BlueStacks / LDPlayer / MEmu — простіший старт на Windows.</p>
+
+<h2>Машини</h2>
+{% if machines %}
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Назва</th><th>Хост</th><th>Місткість</th><th>Статус</th><th></th></tr></thead>
+  <tbody>
+  {% for m in machines %}
+  <tr><td class="dim">{{ m.id }}</td><td><b>{{ m.name }}</b></td><td>{{ m.host }}</td><td>{{ m.capacity }}</td>
+    <td><span class="badge dot e-{{ 'online' if m.status=='online' else 'offline' }}">{{ m.status }}</span></td>
+    <td class="r"><form method="post" action="/machines/{{ m.id }}/check"><button class="btn-ghost btn-sm">Перевірити</button></form></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Машин ще немає.</p>{% endif %}
+
+<h2>Пристрої <span class="count">{{ emulators|length }}</span></h2>
+{% if emulators %}
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Назва</th><th>ОС</th><th>Тип</th><th>Машина</th><th>Серіал/UDID</th><th>Статус</th><th>Акаунти</th><th></th></tr></thead>
+  <tbody>
+  {% for e in emulators %}
+  <tr>
+    <td class="dim">{{ e.id }}</td><td><b>{{ e.name }}</b></td>
+    <td>{{ 'iPhone' if e.os=='ios' else 'Android' }}</td><td>{{ e.type }}</td>
+    <td>{{ e.machine.name if e.machine else '—' }}</td><td class="dim">{{ e.adb_serial or '—' }}</td>
+    <td><span class="badge dot e-{{ e.status }}">{{ e.status }}</span></td>
+    <td>{{ e.accounts|length }}</td>
+    <td class="r"><div class="row-actions">
+      <form method="post" action="/emulators/{{ e.id }}/check"><button class="btn-ghost btn-sm">Перевірити</button></form>
+      <form method="post" action="/emulators/{{ e.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form>
+    </div></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Пристроїв ще немає.</p>{% endif %}
+{% endblock %}

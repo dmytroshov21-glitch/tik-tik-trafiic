@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Проксі{% endblock %}
+{% block content %}
+<h1>Проксі <span class="count">{{ proxies|length }}</span></h1>
+
+<details class="addform" open>
+  <summary>+ Додати проксі</summary>
+  <form method="post" action="/proxies/add" class="form">
+    <label>Тип<select name="type">{% for t in proxy_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+    <label>Хост<input name="host" required placeholder="1.2.3.4"></label>
+    <label>Порт<input name="port" type="number" placeholder="8080"></label>
+    <label>Гео<input name="geo" placeholder="UA / US"></label>
+    <button type="submit">Додати</button>
+  </form>
+</details>
+
+{% if proxies %}
+<table>
+  <tr><th>#</th><th>Тип</th><th>Хост</th><th>Порт</th><th>Гео</th><th>Статус</th><th>Здоров'я</th><th></th></tr>
+  {% for px in proxies %}
+  <tr>
+    <td class="dim">{{ px.id }}</td><td>{{ px.type }}</td><td><b>{{ px.host }}</b></td>
+    <td>{{ px.port or '—' }}</td><td>{{ px.geo or '—' }}</td>
+    <td>{{ px.status }}</td><td><span class="badge h-{{ px.health }}">{{ px.health }}</span></td>
+    <td><form method="post" action="/proxies/{{ px.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Проксі ще немає.</p>{% endif %}
+{% endblock %}

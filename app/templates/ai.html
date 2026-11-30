@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}AI-аналітика{% endblock %}
+{% block content %}
+<div class="phead" style="margin-bottom:10px">
+  <div><h1>AI-аналітика</h1><p class="sub">Нейромережа через API: тренди, актуальність, перегляди, утримання.</p></div>
+  {% if has_key %}
+  <form method="post" action="/ai/run"><button class="btn">Запустити аналіз</button></form>
+  {% endif %}
+</div>
+
+<div class="kpi-row">
+  <div class="kpi"><b>{{ summary.totals.views }}</b><span>перегляди</span></div>
+  <div class="kpi"><b>{{ summary.totals.clicks }}</b><span>кліки</span></div>
+  <div class="kpi"><b>${{ summary.totals.revenue }}</b><span>дохід</span></div>
+  <div class="kpi"><b>{{ summary.accounts_by_status.values()|sum }}</b><span>акаунти</span></div>
+  <div class="kpi"><b>{{ model }}</b><span>модель</span></div>
+</div>
+
+{% if not has_key %}
+<div class="ai-empty">
+  <p><b>Під'єднай нейромережу.</b></p>
+  <p>Додай свій Anthropic API-ключ у <a href="/settings" style="color:var(--accent)">Налаштуваннях</a> — і програма аналізуватиме тренди, актуальність контенту й утримання, підказуючи, що масштабувати.</p>
+</div>
+{% elif result %}
+  {% if result.ok %}
+  <div class="ai-result">{{ result.text }}</div>
+  {% else %}
+  <div class="ai-empty">
+    <p><b>Не вдалося отримати відповідь.</b></p>
+    <p class="dim">{{ 'Додай API-ключ у Налаштуваннях.' if result.error=='no_key' else result.error }}</p>
+  </div>
+  {% endif %}
+{% else %}
+<div class="ai-empty">
+  <p>Натисни <b>«Запустити аналіз»</b> — AI розбере поточні дані ферми й дасть рекомендації.</p>
+</div>
+{% endif %}
+{% endblock %}

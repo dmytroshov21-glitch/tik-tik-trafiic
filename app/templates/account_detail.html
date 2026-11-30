@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block title %}{{ acc.username }}{% endblock %}
+{% block content %}
+<a href="/accounts" class="back">← усі акаунти</a>
+<h1>{{ acc.username }} <span class="badge s-{{ acc.status }}">{{ acc.status }}</span></h1>
+
+<div class="device-layout">
+  <!-- Телефон -->
+  <div class="device plat-{{ acc.platform }}">
+    <div class="screen big" id="screen-wrap">
+      <div class="statusbar"><span>{{ acc.platform }}</span><span id="dev-badge">…</span></div>
+      <div id="screen-body"><div class="scr-loading">Перевірка підключення…</div></div>
+    </div>
+    <div class="dev-controls" id="dev-controls" style="display:none">
+      <button type="button" onclick="ctl('home')" title="Home">⌂</button>
+      <button type="button" onclick="ctl('back')" title="Назад">‹</button>
+      <button type="button" onclick="ctl('recents')" title="Recents">▭</button>
+      <button type="button" onclick="swipeDir('up')" title="Свайп вгору">↑</button>
+      <button type="button" onclick="swipeDir('down')" title="Свайп вниз">↓</button>
+      <button type="button" class="app-btn" onclick="ctl('launch','tiktok')">TikTok</button>
+      <button type="button" class="app-btn" onclick="ctl('launch','youtube')">YouTube</button>
+      <button type="button" class="app-btn" onclick="ctl('launch','instagram')">Instagram</button>
+    </div>
+    <div class="device-note" id="dev-status">…</div>
+    <div class="setup-help" id="setup-help" style="display:none"></div>
+  </div>
+
+  <!-- Вкладки -->
+  <div class="device-main">
+    <div class="tabs">
+      <button class="tab active" data-tab="content">Контент</button>
+      <button class="tab" data-tab="actions">Дії / сценарій</button>
+      <button class="tab" data-tab="posts">Пости ({{ posts|length }})</button>
+      <button class="tab" data-tab="info">Інфо</button>
+    </div>
+
+    <!-- КОНТЕНТ -->
+    <div class="tabpanel active" id="content">
+      <form method="post" action="/accounts/{{ acc.id }}/upload" enctype="multipart/form-data" class="uploadbox">
+        <input type="file" name="files" id="files" multiple accept="video/*,image/*" required>
+        <label for="files" class="dropzone"><b>Перетягни або обери файли</b><span>відео/фото саме для {{ acc.username }}</span></label>
+        <label class="chk"><input type="checkbox" name="schedule_post" value="1" checked> одразу поставити в чергу на автопостинг</label>
+        <button type="submit">Завантажити</button>
+      </form>
+
+      <h2>Черга на публікацію</h2>
+      {% set queue = tasks|selectattr('status','equalto','queued')|list %}
+      {% if queue %}
+      <table>
+        <tr><th>#</th><th>Тип</th><th>Що</th><th>Статус</th><th>Створено</th><th></th></tr>
+        {% for t in queue %}
+        <tr>
+          <td class="dim">{{ t.id }}</td><td>{{ t.type }}</td>
+          <td class="dim">{{ t.payload }}</td>
+          <td><span class="badge p-scheduled">у черзі</span></td>
+          <td class="dim">{{ t.created_at.strftime('%d.%m %H:%M') if t.created_at else '' }}</td>
+          <td><form method="post" action="/tasks/{{ t.id }}/delete"><button class="del">×</button></form></td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<p class="empty">Черга порожня. Завантаж контент вище.</p>{% endif %}
+
+      <h2>Завантажений контент <span class="count">{{ contents|length }}</span></h2>
+      {% if contents %}
+      <div class="content-grid">
+        {% for c in contents %}
+        <div class="content-item">
+          <div class="thumb">{{ c.title.rsplit('.',1)[-1]|upper if '.' in c.title else 'FILE' }}</div>
+          <div class="ci-name" title="{{ c.title }}">{{ c.title }}</div>
+          <a class="ci-link" href="/uploads/{{ c.file_path }}" target="_blank">переглянути</a>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}<p class="empty">Ще нічого не завантажено.</p>{% endif %}
+    </div>
+
+    <!-- ДІЇ / СЦЕНАРІЙ -->
+    <div class="tabpanel" id="actions">
+      <p class="hint">Запиши послідовність дій — програма виконуватиме її на пристрої (автоматизація на Етапі 3).</p>
+      <div class="recorder">
+        <div class="step-btns">
+          <button type="button" onclick="addStep('open','Відкрити застосунок')">Відкрити застосунок</button>
+          <button type="button" onclick="addStep('scroll','Скрол стрічки')">Скрол стрічки</button>
+          <button type="button" onclick="addStep('like','Лайк')">Лайк</button>
+          <button type="button" onclick="addStep('follow','Підписка')">Підписка</button>
+          <button type="button" onclick="addStep('comment','Коментар')">Коментар</button>
+          <button type="button" onclick="addStep('post','Опублікувати креатив із черги')">Опублікувати</button>
+          <button type="button" onclick="pauseStep()">Пауза…</button>
+        </div>
+        <form method="post" action="/accounts/{{ acc.id }}/scenario" onsubmit="return saveSteps()">
+          <ol class="steps" id="steps"><li class="empty-li">Ще немає кроків — додай їх кнопками вище.</li></ol>
+          <input type="hidden" name="steps" id="steps-json" value="[]">
+          <div class="rec-save">
+            <input name="name" placeholder="Назва сценарію" value="Постинг {{ acc.username }}">
+            <select name="type"><option value="post">post</option><option value="warmup">warmup</option><option value="engage">engage</option></select>
+            <input name="schedule" placeholder="розклад, напр. 3/день">
+            <button type="submit">Зберегти сценарій</button>
+          </div>
+        </form>
+      </div>
+
+      <h2>Записані сценарії / задачі</h2>
+      {% if tasks %}
+      <table>
+        <tr><th>#</th><th>Тип</th><th>Кроки/вміст</th><th>Статус</th><th></th></tr>
+        {% for t in tasks %}
+        <tr>
+          <td class="dim">{{ t.id }}</td><td>{{ t.type }}</td>
+          <td class="dim">{{ t.payload[:60] ~ '…' if t.payload and t.payload|length > 60 else (t.payload or '') }}</td>
+          <td><span class="badge p-{{ 'scheduled' if t.status=='queued' else 'posted' }}">{{ t.status }}</span></td>
+          <td><form method="post" action="/tasks/{{ t.id }}/delete"><button class="del">×</button></form></td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<p class="empty">Сценаріїв ще немає.</p>{% endif %}
+    </div>
+
+    <!-- ПОСТИ -->
+    <div class="tabpanel" id="posts">
+      {% if posts %}
+      <table>
+        <tr><th>#</th><th>Платф.</th><th>Статус</th><th>Перегл.</th><th>Лайки</th><th>Кліки</th><th>Дохід</th><th>Коли</th></tr>
+        {% for p in posts %}
+        <tr>
+          <td class="dim">{{ p.id }}</td><td>{{ p.platform }}</td>
+          <td><span class="badge p-{{ p.status }}">{{ p.status }}</span></td>
+          <td>{{ p.views }}</td><td>{{ p.likes }}</td><td>{{ p.clicks }}</td><td>${{ p.revenue }}</td>
+          <td class="dim">{{ p.posted_at.strftime('%d.%m %H:%M') if p.posted_at else '' }}</td>
+        </tr>
+        {% endfor %}
+      </table>
+      {% else %}<p class="empty">Постів ще немає.</p>{% endif %}
+    </div>
+
+    <!-- ІНФО -->
+    <div class="tabpanel" id="info">
+      <table class="kv">
+        <tr><td>Платформа</td><td>{{ acc.platform }}</td></tr>
+        <tr><td>Статус</td><td><span class="badge s-{{ acc.status }}">{{ acc.status }}</span></td></tr>
+        <tr><td>Прогрів</td><td>{{ acc.warmup_stage }}</td></tr>
+        <tr><td>Ніша</td><td>{{ acc.niche or '—' }}</td></tr>
+        <tr><td>Емулятор</td><td>{{ acc.emulator.name if acc.emulator else '—' }}</td></tr>
+        <tr><td>Проксі</td><td>{{ (acc.proxy.host ~ ':' ~ (acc.proxy.port or '')) if acc.proxy else '—' }}</td></tr>
+        <tr><td>Офер</td><td>{{ acc.offer.name if acc.offer else '—' }}</td></tr>
+        <tr><td>Створено</td><td class="dim">{{ acc.created_at.strftime('%d.%m.%Y %H:%M') if acc.created_at else '' }}</td></tr>
+        <tr><td>Ост. пост</td><td class="dim">{{ acc.last_post_at.strftime('%d.%m.%Y %H:%M') if acc.last_post_at else '—' }}</td></tr>
+        <tr><td>Нотатка</td><td>{{ acc.note or '—' }}</td></tr>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const _tabs = document.querySelectorAll('.tab');
+function showTab(name){
+  _tabs.forEach(x=>x.classList.toggle('active', x.dataset.tab===name));
+  document.querySelectorAll('.tabpanel').forEach(x=>x.classList.toggle('active', x.id===name));
+}
+_tabs.forEach(b=>b.addEventListener('click',()=>{ showTab(b.dataset.tab); history.replaceState(null,'','#'+b.dataset.tab); }));
+if(location.hash){ const n=location.hash.slice(1); if(document.getElementById(n)) showTab(n); }
+
+/* ---- Живий екран пристрою ---- */
+const ACC = {{ acc.id }};
+const ACC_USER = {{ acc.username|tojson }};
+let devState = {}, polling = null;
+function el(id){ return document.getElementById(id); }
+
+function mockHome(){
+  return `<div class="home"><div class="home-user">${ACC_USER}</div>
+    <div class="apps">
+      <div class="app tiktok">T<span>TikTok</span></div>
+      <div class="app youtube">Y<span>YouTube</span></div>
+      <div class="app instagram">I<span>Instagram</span></div>
+      <div class="app gallery">▦<span>Галерея</span></div>
+    </div></div>`;
+}
+function setupHtml(s){
+  if(s.os==='ios'){
+    return `<b>Підключити iPhone:</b><ol>
+      <li>Симулятор: встанови Xcode, запусти iPhone Simulator, візьми його UDID (<code>xcrun simctl list devices booted</code>).</li>
+      <li>Реальний: <code>brew install libimobiledevice</code>, під'єднай кабель, UDID — <code>idevice_id -l</code>.</li>
+      <li>Створи емулятор з ОС «iPhone» і цим UDID, признач акаунту на вкладці «Інфо».</li></ol>
+      <small>Повне керування тапами на iOS — Етап 2b (WebDriverAgent).</small>`;
+  }
+  return `<b>Підключити Android:</b><ol>
+    <li>Встанови ADB: <code>cd ~ && curl -O https://dl.google.com/android/repository/platform-tools-latest-darwin.zip && unzip platform-tools-latest-darwin.zip</code>, потім запусти сервер з <code>ADB_PATH=~/platform-tools/adb</code>.</li>
+    <li>Запусти емулятор (Android Studio AVD / Genymotion / BlueStacks) або під'єднай Android-телефон по USB з USB-debugging.</li>
+    <li>Серіал: <code>adb devices</code>. Створи емулятор з цим серіалом і признач акаунту.</li></ol>`;
+}
+
+async function refreshDevice(){
+  let s; try { s = await (await fetch(`/accounts/${ACC}/device_status`)).json(); }
+  catch(e){ return; }
+  devState = s;
+  const badge=el('dev-badge'), body=el('screen-body'), note=el('dev-status'),
+        controls=el('dev-controls'), help=el('setup-help');
+  const osName = s.os==='ios' ? 'iPhone' : 'Android';
+  if(!s.tool_available){
+    badge.textContent='немає '+(s.os==='ios'?'Xcode':'ADB');
+    body.innerHTML=mockHome(); controls.style.display='none';
+    note.innerHTML=`${s.tool} недоступний на машині.`;
+    help.style.display='block'; help.innerHTML=setupHtml(s); stopPoll(); return;
+  }
+  if(!s.serial){
+    badge.textContent='без пристрою';
+    body.innerHTML=mockHome(); controls.style.display='none';
+    note.innerHTML='Акаунту не призначено пристрій. Створи емулятор ('+osName+') із серіалом/UDID і признач його акаунту.';
+    help.style.display='none'; stopPoll(); return;
+  }
+  if(!s.connected){
+    badge.textContent='офлайн';
+    body.innerHTML=mockHome(); controls.style.display='none';
+    note.innerHTML=`Пристрій <b>${s.serial}</b> (${osName}) не підключено. `+
+      `<button class="mini" onclick="tryConnect()">Під'єднати</button> `+
+      `<button class="mini" onclick="refreshDevice()">Оновити</button>`;
+    help.style.display='block'; help.innerHTML=setupHtml(s); stopPoll(); return;
+  }
+  // підключено
+  badge.textContent = s.model || osName;
+  help.style.display='none';
+  if(!el('live')){ body.innerHTML = `<img id="live" class="live" onclick="screenTap(event)">`; }
+  if(s.supports_input){
+    controls.style.display='flex';
+    note.innerHTML = `<span class="livedot"></span> наживо — ${s.serial}${s.width? ' · '+s.width+'×'+s.height:''}`;
+  } else {
+    controls.style.display='none';
+    note.innerHTML = `<span class="livedot"></span> екран наживо — ${s.serial}. Керування тапами для iPhone — Етап 2b (WebDriverAgent).`;
+  }
+  startPoll();
+}
+function startPoll(){ if(polling) return; tick(); polling=setInterval(tick, 900); }
+function stopPoll(){ if(polling){ clearInterval(polling); polling=null; } }
+function tick(){ const img=el('live'); if(img) img.src=`/accounts/${ACC}/screen.png?t=`+Date.now(); }
+
+async function tryConnect(){
+  el('dev-status').textContent="під'єднання…";
+  try { await fetch(`/accounts/${ACC}/connect`,{method:'POST'}); } catch(e){}
+  refreshDevice();
+}
+async function ctl(action, app){
+  const fd=new FormData(); fd.append('action',action); if(app) fd.append('app',app);
+  try { const r=await (await fetch(`/accounts/${ACC}/control`,{method:'POST',body:fd})).json();
+    if(!r.ok && r.error){ el('dev-status').textContent=r.error; } } catch(e){}
+  setTimeout(tick, 450);
+}
+function swipeDir(dir){
+  const img=el('live'); if(!img) return;
+  const w=img.naturalWidth||1080, h=img.naturalHeight||1920, cx=w/2;
+  const fd=new FormData(); fd.append('action','swipe'); fd.append('x',cx); fd.append('x2',cx);
+  if(dir==='up'){ fd.append('y',Math.round(h*0.72)); fd.append('y2',Math.round(h*0.28)); }
+  else { fd.append('y',Math.round(h*0.28)); fd.append('y2',Math.round(h*0.72)); }
+  fetch(`/accounts/${ACC}/control`,{method:'POST',body:fd}).then(()=>setTimeout(tick,500));
+}
+function screenTap(e){
+  const img=el('live'); if(!img.naturalWidth) return;
+  const rect=img.getBoundingClientRect();
+  const x=Math.round((e.clientX-rect.left)*img.naturalWidth/rect.width);
+  const y=Math.round((e.clientY-rect.top)*img.naturalHeight/rect.height);
+  const fd=new FormData(); fd.append('action','tap'); fd.append('x',x); fd.append('y',y);
+  fetch(`/accounts/${ACC}/control`,{method:'POST',body:fd}).then(()=>setTimeout(tick,350));
+}
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) stopPoll(); else if(devState.connected && devState.serial) startPoll(); });
+refreshDevice();
+
+let steps=[];
+function renderSteps(){
+  const ol=document.getElementById('steps');
+  if(steps.length===0){ ol.innerHTML='<li class="empty-li">Ще немає кроків — додай їх кнопками вище.</li>'; }
+  else { ol.innerHTML = steps.map((s,i)=>`<li>${s.label} <button type="button" class="del sm" onclick="rmStep(${i})">×</button></li>`).join(''); }
+  document.getElementById('steps-json').value = JSON.stringify(steps);
+}
+function addStep(type,label){ steps.push({type,label}); renderSteps(); }
+function pauseStep(){ const s=prompt('Пауза, секунд:','5'); if(s){ addStep('wait','Пауза '+s+' с'); } }
+function rmStep(i){ steps.splice(i,1); renderSteps(); }
+function saveSteps(){ if(steps.length===0){ alert('Додай хоча б один крок.'); return false; } document.getElementById('steps-json').value=JSON.stringify(steps); return true; }
+</script>
+{% endblock %}

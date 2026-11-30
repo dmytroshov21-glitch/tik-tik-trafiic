@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% block title %}Акаунти{% endblock %}
+{% block content %}
+<h1>Акаунти <span class="count">{{ accounts|length }}</span></h1>
+{% if f_status or f_platform %}
+<div class="chips">
+  {% if f_status %}<span class="chip">статус: {{ f_status }} <a href="/accounts{{ ('?platform=' ~ f_platform) if f_platform else '' }}">×</a></span>{% endif %}
+  {% if f_platform %}<span class="chip">платформа: {{ f_platform }} <a href="/accounts{{ ('?status=' ~ f_status) if f_status else '' }}">×</a></span>{% endif %}
+  <a class="chip" href="/accounts" style="background:var(--panel-2);border-color:var(--line-2);color:var(--dim)">усі акаунти</a>
+</div>
+{% endif %}
+
+<details class="addform">
+  <summary>+ Додати акаунт</summary>
+  <form method="post" action="/accounts/add" class="form">
+    <label>Платформа<select name="platform">{% for p in platforms %}<option value="{{ p }}">{{ p }}</option>{% endfor %}</select></label>
+    <label>Юзернейм<input name="username" required placeholder="@nick"></label>
+    <label>Статус<select name="status">{% for s in account_statuses %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+    <label>Прогрів<select name="warmup_stage">{% for w in warmup_stages %}<option value="{{ w }}">{{ w }}</option>{% endfor %}</select></label>
+    <label>Ніша<input name="niche" placeholder="напр. геймінг"></label>
+    <label>Емулятор<select name="emulator_id"><option value="">—</option>{% for e in emulators %}<option value="{{ e.id }}">{{ e.name }}</option>{% endfor %}</select></label>
+    <label>Проксі<select name="proxy_id"><option value="">—</option>{% for px in proxies %}<option value="{{ px.id }}">{{ px.host }}:{{ px.port or '' }}</option>{% endfor %}</select></label>
+    <label>Офер<select name="offer_id"><option value="">—</option>{% for o in offers %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></label>
+    <label class="wide">Нотатка<input name="note"></label>
+    <button type="submit">Додати</button>
+  </form>
+</details>
+
+{% if accounts %}
+<p class="hint">Клікни на телефон, щоб відкрити пристрій — екран, завантаження контенту й запис дій.</p>
+<div class="phones">
+  {% for a in accounts %}
+  <a class="phone plat-{{ a.platform }}" href="/accounts/{{ a.id }}">
+    <div class="screen">
+      <div class="statusbar"><span>{{ a.platform }}</span><span class="dot d-{{ a.status }}"></span></div>
+      <div class="scr-body">
+        <div class="app-ico">{{ a.platform[0]|upper }}</div>
+        <div class="handle">{{ a.username }}</div>
+        <div class="niche">{{ a.niche or 'без ніші' }}</div>
+        <span class="badge s-{{ a.status }}">{{ a.status }}</span>
+        <div class="warm">прогрів: {{ a.warmup_stage }}</div>
+      </div>
+      <div class="scr-foot">
+        <span>{{ a.emulator.name if a.emulator else 'без емул.' }}</span>
+        <span>{{ a.posts|length }} пост.</span>
+      </div>
+    </div>
+    <div class="phone-label">відкрити пристрій →</div>
+  </a>
+  {% endfor %}
+  <a class="phone add" href="#" onclick="document.querySelector('.addform').open=true;document.querySelector('.addform').scrollIntoView();return false;">
+    <div class="screen empty"><div class="plus">+</div><div>Додати акаунт</div></div>
+  </a>
+</div>
+{% else %}<p class="empty">Акаунтів ще немає — додай перший кнопкою «+ Додати акаунт».</p>{% endif %}
+{% endblock %}

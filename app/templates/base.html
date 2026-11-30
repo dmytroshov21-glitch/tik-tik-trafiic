@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Арбітраж органіки{% endblock %}</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <a class="brand" href="/"><span class="logo">AO</span><span class="brand-txt">Арбітраж <b>органіки</b></span></a>
+    <nav>
+      <a href="/" class="{{ 'on' if active=='dashboard' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Дашборд</span></a>
+      <a href="/accounts" class="{{ 'on' if active=='accounts' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><line x1="10" y1="18.5" x2="14" y2="18.5"/></svg><span>Акаунти</span></a>
+      <a href="/emulators" class="{{ 'on' if active=='emulators' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/><circle cx="7.5" cy="7.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="7.5" cy="16.5" r="0.9" fill="currentColor" stroke="none"/></svg><span>Пристрої</span></a>
+      <a href="/proxies" class="{{ 'on' if active=='proxies' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.6 2.6 15.4 0 18M12 3c-2.6 2.6-2.6 15.4 0 18"/></svg><span>Проксі / VPN</span></a>
+      <a href="/creatives" class="{{ 'on' if active=='creatives' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2l5 2.8-5 2.8z" fill="currentColor" stroke="none"/></svg><span>Креативи</span></a>
+      <a href="/engine" class="{{ 'on' if active=='engine' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><line x1="4" y1="20" x2="13" y2="11"/><path d="M15 3l.9 2.1L18 6l-2.1.9L15 9l-.9-2.1L12 6l2.1-.9z" fill="currentColor" stroke="none"/><path d="M19.5 11l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor" stroke="none"/></svg><span>Контент-движок</span></a>
+      <a href="/offers" class="{{ 'on' if active=='offers' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0l-7-7A2 2 0 0 1 3 12.2V5a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6l7 7a2 2 0 0 1 0 2.8z"/><circle cx="7.6" cy="7.6" r="1.3"/></svg><span>Офери</span></a>
+      <a href="/posts" class="{{ 'on' if active=='posts' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="4" y="12" width="3.4" height="8" rx="1" fill="currentColor" stroke="none"/><rect x="10.3" y="6" width="3.4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="16.6" y="15" width="3.4" height="5" rx="1" fill="currentColor" stroke="none"/></svg><span>Пости</span></a>
+      <a href="/tracking" class="{{ 'on' if active=='tracking' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/></svg><span>Трекінг</span></a>
+      <a href="/tasks" class="{{ 'on' if active=='tasks' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M4 6l2 2 3-3"/><path d="M4 13l2 2 3-3"/><line x1="12" y1="6" x2="20" y2="6"/><line x1="12" y1="13" x2="20" y2="13"/><line x1="4" y1="20" x2="20" y2="20"/></svg><span>Задачі</span></a>
+      <a href="/calendar" class="{{ 'on' if active=='calendar' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="2.5" x2="8" y2="6"/><line x1="16" y1="2.5" x2="16" y2="6"/></svg><span>Планувальник</span></a>
+      <a href="/ai" class="{{ 'on' if active=='ai' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><path d="M12 3l1.7 4.1L18 9l-4.3 1.9L12 15l-1.7-4.1L6 9l4.3-1.9z" fill="currentColor" stroke="none"/><path d="M18 14l.8 1.9L21 17l-2.2.9L18 20l-.8-2.1L15 17l2.2-1.1z" fill="currentColor" stroke="none"/></svg><span>AI-аналітика</span></a>
+      <a href="/settings" class="{{ 'on' if active=='settings' else '' }}">
+        <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M19.4 12a7.4 7.4 0 0 0-.1-1.2l2-1.5-1.9-3.3-2.4 1a7.3 7.3 0 0 0-2-1.2L16.5 3H10l-.5 2.6a7.3 7.3 0 0 0-2 1.2l-2.4-1L3.2 9.3l2 1.5a7.4 7.4 0 0 0 0 2.4l-2 1.5 1.9 3.3 2.4-1a7.3 7.3 0 0 0 2 1.2L10 21h6.5l.5-2.6a7.3 7.3 0 0 0 2-1.2l2.4 1 1.9-3.3-2-1.5c.1-.4.1-.8.1-1.2z"/></svg><span>Налаштування</span></a>
+    </nav>
+    <div class="stage"><span class="livedot sm"></span>v0.3 · онлайн</div>
+  </aside>
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+</body>
+</html>

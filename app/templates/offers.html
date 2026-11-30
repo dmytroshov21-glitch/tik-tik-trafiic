@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Офери{% endblock %}
+{% block content %}
+<h1>Офери <span class="count">{{ offers|length }}</span></h1>
+
+<details class="addform" open>
+  <summary>+ Додати офер</summary>
+  <form method="post" action="/offers/add" class="form">
+    <label>Назва<input name="name" required></label>
+    <label>Вертикаль<select name="vertical">{% for v in offer_verticals %}<option>{{ v }}</option>{% endfor %}</select></label>
+    <label>Виплата ($)<input name="payout" type="number" step="0.01" value="0"></label>
+    <label class="wide">Трекінг-лінк<input name="tracking_link" placeholder="https://track..."></label>
+    <label class="wide">Postback URL<input name="postback_url" placeholder="https://.../postback"></label>
+    <button type="submit">Додати</button>
+  </form>
+</details>
+
+{% if offers %}
+<table>
+  <tr><th>#</th><th>Назва</th><th>Вертикаль</th><th>Виплата</th><th>Трекінг-лінк</th><th></th></tr>
+  {% for o in offers %}
+  <tr>
+    <td class="dim">{{ o.id }}</td><td><b>{{ o.name }}</b></td><td>{{ o.vertical }}</td>
+    <td>${{ o.payout }}</td><td class="dim">{{ (o.tracking_link[:40] ~ '…') if o.tracking_link and o.tracking_link|length > 40 else (o.tracking_link or '—') }}</td>
+    <td><form method="post" action="/offers/{{ o.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Оферів ще немає.</p>{% endif %}
+{% endblock %}

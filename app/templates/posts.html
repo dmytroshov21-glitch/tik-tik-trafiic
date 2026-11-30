@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Пости{% endblock %}
+{% block content %}
+<h1>Пости <span class="count">{{ posts|length }}</span></h1>
+<p class="hint">Етап 0 — трекінг вручну. На Етапі 4 метрики підтягуватимуться автоматично.</p>
+
+<details class="addform" open>
+  <summary>+ Додати/залогувати пост</summary>
+  <form method="post" action="/posts/add" class="form">
+    <label>Акаунт<select name="account_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }} ({{ a.platform }})</option>{% endfor %}</select></label>
+    <label>Креатив<select name="creative_id"><option value="">—</option>{% for c in creatives %}<option value="{{ c.id }}">{{ c.title }}</option>{% endfor %}</select></label>
+    <label>Офер<select name="offer_id"><option value="">—</option>{% for o in offers %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></label>
+    <label>Платформа<select name="platform">{% for p in platforms %}<option>{{ p }}</option>{% endfor %}</select></label>
+    <label>Статус<select name="status">{% for s in post_statuses %}<option>{{ s }}</option>{% endfor %}</select></label>
+    <label class="wide">URL<input name="url" placeholder="https://..."></label>
+    <label>Перегляди<input name="views" type="number" value="0"></label>
+    <label>Лайки<input name="likes" type="number" value="0"></label>
+    <label>Коментарі<input name="comments" type="number" value="0"></label>
+    <label>Поширення<input name="shares" type="number" value="0"></label>
+    <label>Кліки<input name="clicks" type="number" value="0"></label>
+    <label>Ліди<input name="leads" type="number" value="0"></label>
+    <label>Дохід ($)<input name="revenue" type="number" step="0.01" value="0"></label>
+    <button type="submit">Зберегти</button>
+  </form>
+</details>
+
+{% if posts %}
+<table>
+  <tr><th>#</th><th>Платф.</th><th>Акаунт</th><th>Креатив</th><th>Статус</th><th>Перегл.</th><th>Лайки</th><th>Кліки</th><th>Ліди</th><th>Дохід</th><th>Коли</th><th></th></tr>
+  {% for p in posts %}
+  <tr>
+    <td class="dim">{{ p.id }}</td><td>{{ p.platform }}</td>
+    <td>{{ p.account.username if p.account else '—' }}</td>
+    <td>{{ p.creative.title if p.creative else '—' }}</td>
+    <td><span class="badge p-{{ p.status }}">{{ p.status }}</span></td>
+    <td>{{ p.views }}</td><td>{{ p.likes }}</td><td>{{ p.clicks }}</td><td>{{ p.leads }}</td><td>${{ p.revenue }}</td>
+    <td class="dim">{{ p.posted_at.strftime('%d.%m %H:%M') if p.posted_at else '' }}</td>
+    <td><form method="post" action="/posts/{{ p.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Постів ще немає.</p>{% endif %}
+{% endblock %}

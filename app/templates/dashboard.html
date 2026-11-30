@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Дашборд{% endblock %}
+{% block content %}
+<div class="phead" style="margin-bottom:14px">
+  <div><h1>Дашборд</h1><p class="sub">Огляд ферми · <span id="updated">оновлення наживо</span></p></div>
+  <div class="row-actions">
+    <a class="btn-ghost" href="/ai"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 3l1.7 4.1L18 9l-4.3 1.9L12 15l-1.7-4.1L6 9l4.3-1.9z"/></svg>AI-аналіз</a>
+    <button class="btn-ghost" onclick="refreshDash()">Оновити</button>
+  </div>
+</div>
+
+<div class="cards">
+  <a class="card" href="/accounts"><span class="ic-chip"><svg viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><line x1="10" y1="18.5" x2="14" y2="18.5"/></svg></span><div><div class="num" id="m-accounts">{{ stats.accounts }}</div><div class="lbl">Акаунти</div></div></a>
+  <a class="card" href="/emulators"><span class="ic-chip"><svg viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="1.5"/><rect x="3.5" y="13" width="17" height="7" rx="1.5"/></svg></span><div><div class="num">{{ stats.emulators }}</div><div class="lbl">Пристрої</div></div></a>
+  <a class="card" href="/proxies"><span class="ic-chip"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.6 2.6 2.6 15.4 0 18M12 3c-2.6 2.6-2.6 15.4 0 18"/></svg></span><div><div class="num">{{ stats.proxies }}</div><div class="lbl">Проксі</div></div></a>
+  <a class="card" href="/creatives"><span class="ic-chip"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M10 9.2l5 2.8-5 2.8z" fill="currentColor" stroke="none"/></svg></span><div><div class="num">{{ stats.creatives_ready }}/{{ stats.creatives }}</div><div class="lbl">Креативи готові</div></div></a>
+  <a class="card" href="/offers"><span class="ic-chip"><svg viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0l-7-7A2 2 0 0 1 3 12.2V5a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6l7 7a2 2 0 0 1 0 2.8z"/></svg></span><div><div class="num">{{ stats.offers }}</div><div class="lbl">Офери</div></div></a>
+  <a class="card" href="/posts"><span class="ic-chip"><svg viewBox="0 0 24 24"><rect x="4" y="12" width="3.4" height="8" rx="1" fill="currentColor" stroke="none"/><rect x="10.3" y="6" width="3.4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="16.6" y="15" width="3.4" height="5" rx="1" fill="currentColor" stroke="none"/></svg></span><div><div class="num" id="m-posts">{{ stats.posts }}</div><div class="lbl">Пости</div></div></a>
+  <div class="card accent"><span class="ic-chip"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></span><div><div class="num" id="m-views">{{ "{:,}".format(stats.views).replace(',', ' ') }}</div><div class="lbl">Перегляди</div></div></div>
+  <div class="card accent"><span class="ic-chip"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg></span><div><div class="num" id="m-clicks">{{ stats.clicks }}</div><div class="lbl">Кліки</div></div></div>
+  <div class="card accent"><span class="ic-chip"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8l2 2 3-3"/></svg></span><div><div class="num" id="m-leads">{{ stats.leads }}</div><div class="lbl">Ліди</div></div></div>
+  <div class="card money"><span class="ic-chip"><svg viewBox="0 0 24 24"><line x1="12" y1="2" x2="12" y2="22"/><path d="M17 6.5a4 4 0 0 0-4-2.5H11a3.5 3.5 0 0 0 0 7h2a3.5 3.5 0 0 1 0 7h-2a4 4 0 0 1-4-2.5"/></svg></span><div><div class="num" id="m-revenue">${{ stats.revenue }}</div><div class="lbl">Дохід</div></div></div>
+</div>
+
+<div class="grid2">
+  <section class="panel">
+    <h2>Акаунти за статусом</h2>
+    {% if by_status %}
+    <table class="mini">
+      {% for k, v in by_status.items() %}
+      <tr class="clickable" onclick="location.href='/accounts?status={{ k }}'">
+        <td><span class="badge dot s-{{ k }}">{{ k }}</span></td><td class="r">{{ v }} →</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="empty">Ще немає акаунтів.</p>{% endif %}
+  </section>
+
+  <section class="panel">
+    <h2>Акаунти за платформою</h2>
+    {% if by_platform %}
+    <table class="mini">
+      {% for k, v in by_platform.items() %}
+      <tr class="clickable" onclick="location.href='/accounts?platform={{ k }}'">
+        <td>{{ k }}</td><td class="r">{{ v }} →</td></tr>
+      {% endfor %}
+    </table>
+    {% else %}<p class="empty">Ще немає акаунтів.</p>{% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <div class="phead"><h2>Останні пости</h2><span class="badge dot l-info">наживо</span></div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Платформа</th><th>Акаунт</th><th>Перегляди</th><th>Кліки</th><th>Дохід</th><th>Коли</th></tr></thead>
+      <tbody id="recent-body">
+      {% for p in recent_posts %}
+      <tr class="clickable" onclick="location.href='/accounts/{{ p.account_id }}'">
+        <td>{{ p.platform }}</td>
+        <td>{{ p.account.username if p.account else '—' }}</td>
+        <td>{{ p.views }}</td><td>{{ p.clicks }}</td><td>${{ p.revenue }}</td>
+        <td class="dim">{{ p.posted_at.strftime('%d.%m %H:%M') if p.posted_at else '' }}</td>
+      </tr>
+      {% endfor %}
+      {% if not recent_posts %}<tr><td colspan="6" class="empty">Постів ще немає.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <h2>Журнал подій</h2>
+  <div class="tablewrap">
+    <table>
+      <tbody>
+      {% for e in events %}
+      <tr>
+        <td class="dim" style="width:110px">{{ e.ts.strftime('%d.%m %H:%M') }}</td>
+        <td style="width:70px"><span class="badge dot l-{{ e.level }}">{{ e.level }}</span></td>
+        <td>{{ e.message }}{% if e.undone %} <span class="dim">· відмінено</span>{% endif %}</td>
+        <td class="r" style="width:110px">
+          {% if e.undoable and not e.undone %}
+          <form method="post" action="/events/{{ e.id }}/undo" onsubmit="return confirm('Відмінити цю дію?')"><button class="undo">Відмінити</button></form>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+      {% if not events %}<tr><td class="empty">Подій ще немає.</td></tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<script>
+async function refreshDash(){
+  try{
+    const d = await (await fetch('/api/dashboard')).json();
+    const set=(id,v)=>{const el=document.getElementById(id); if(el) el.textContent=v;};
+    set('m-accounts',d.accounts); set('m-posts',d.posts);
+    set('m-views', (d.views||0).toLocaleString('uk-UA').replace(/,/g,' '));
+    set('m-clicks',d.clicks); set('m-leads',d.leads); set('m-revenue','$'+d.revenue);
+    const tb=document.getElementById('recent-body');
+    if(tb && d.recent){
+      tb.innerHTML = d.recent.length ? d.recent.map(p=>
+        `<tr class="clickable" onclick="location.href='/accounts/${p.account_id}'"><td>${p.platform}</td><td>${p.account}</td><td>${p.views}</td><td>${p.clicks}</td><td>$${p.revenue}</td><td class="dim">${p.when}</td></tr>`
+      ).join('') : '<tr><td colspan="6" class="empty">Постів ще немає.</td></tr>';
+    }
+    document.getElementById('updated').textContent = 'оновлено о '+d.ts;
+  }catch(e){}
+}
+setInterval(()=>{ if(!document.hidden) refreshDash(); }, 15000);
+</script>
+{% endblock %}

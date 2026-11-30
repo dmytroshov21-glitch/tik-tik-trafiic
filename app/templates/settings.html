@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Налаштування{% endblock %}
+{% block content %}
+<h1>Налаштування</h1>
+<p class="sub">Ключ нейромережі, типові параметри й стан інструментів.</p>
+
+<div class="tool-status">
+  <div class="ts-item"><span class="badge dot {{ 'e-online' if adb else 'e-offline' }}">{{ 'ADB готовий' if adb else 'ADB немає' }}</span><span class="dim">{{ adb_path or 'встанови platform-tools' }}</span></div>
+  <div class="ts-item"><span class="badge dot {{ 'e-online' if ios_ok else 'e-offline' }}">{{ 'iOS готовий' if ios_ok else 'iOS немає' }}</span><span class="dim">simctl / libimobiledevice</span></div>
+  <div class="ts-item"><span class="badge dot {{ 'e-online' if s.anthropic_api_key else 'e-offline' }}">{{ 'AI-ключ є' if s.anthropic_api_key else 'AI-ключа немає' }}</span><span class="dim">Anthropic API</span></div>
+</div>
+
+<div class="panel">
+  <h2>Параметри</h2>
+  <form method="post" action="/settings" class="form">
+    <label class="wide">Anthropic API-ключ {% if s.anthropic_api_key %}<span class="dim">(збережено — залиш порожнім, щоб не змінювати)</span>{% endif %}
+      <input name="anthropic_api_key" type="password" placeholder="sk-ant-..." autocomplete="off"></label>
+    <label>Модель AI<input name="ai_model" value="{{ s.ai_model }}" placeholder="claude-sonnet-5-5"></label>
+    <label>Платформа за замовч.<select name="default_platform">{% for p in platforms %}<option {{ 'selected' if p==s.default_platform else '' }}>{{ p }}</option>{% endfor %}</select></label>
+    <label>Ніша за замовч.<input name="default_niche" value="{{ s.default_niche }}"></label>
+    <label>Постів/день на акаунт<input name="daily_limit" type="number" value="{{ s.daily_limit }}"></label>
+    <button type="submit">Зберегти</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Система</h2>
+  <table class="kv">
+    <tr><td>База даних</td><td class="dim">{{ db_url }}</td></tr>
+    <tr><td>Тека завантажень</td><td class="dim">{{ upload_dir }}</td></tr>
+    <tr><td>Версія</td><td>0.3 · Етап 0–2</td></tr>
+  </table>
+</div>
+{% endblock %}

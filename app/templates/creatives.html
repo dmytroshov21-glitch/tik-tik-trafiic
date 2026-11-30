@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Креативи{% endblock %}
+{% block content %}
+<h1>Креативи <span class="count">{{ creatives|length }}</span></h1>
+
+<details class="addform" open>
+  <summary>+ Додати креатив</summary>
+  <form method="post" action="/creatives/add" class="form">
+    <label>Назва<input name="title" required placeholder="Нарізка #1"></label>
+    <label>Джерело<input name="source" placeholder="стрім / канал / власне"></label>
+    <label>Статус<select name="status">{% for s in creative_statuses %}<option>{{ s }}</option>{% endfor %}</select></label>
+    <label>Ніша<input name="niche"></label>
+    <label class="wide">Шлях до файлу<input name="file_path" placeholder="/videos/clip1.mp4"></label>
+    <label class="wide">Підпис<input name="caption"></label>
+    <label class="wide">Хештеги<input name="hashtags" placeholder="#fyp #viral"></label>
+    <button type="submit">Додати</button>
+  </form>
+</details>
+
+{% if creatives %}
+<table>
+  <tr><th>#</th><th>Назва</th><th>Джерело</th><th>Статус</th><th>Ніша</th><th>Викор.</th><th>Підпис</th><th></th></tr>
+  {% for c in creatives %}
+  <tr>
+    <td class="dim">{{ c.id }}</td><td><b>{{ c.title }}</b></td><td>{{ c.source or '—' }}</td>
+    <td><span class="badge c-{{ c.status }}">{{ c.status }}</span></td>
+    <td>{{ c.niche or '—' }}</td><td>{{ c.used_count }}</td>
+    <td class="dim">{{ (c.caption[:40] ~ '…') if c.caption and c.caption|length > 40 else (c.caption or '—') }}</td>
+    <td><form method="post" action="/creatives/{{ c.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form></td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="empty">Креативів ще немає.</p>{% endif %}
+{% endblock %}

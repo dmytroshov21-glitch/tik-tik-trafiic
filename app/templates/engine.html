@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}Контент-движок{% endblock %}
+{% block content %}
+<h1>Контент-движок</h1>
+<p class="sub">Нарізка · унікалізація · AI-підписи → готові креативи в бібліотеку.</p>
+
+<div class="tool-status">
+  <div class="ts-item"><span class="badge dot {{ 'e-online' if ffmpeg else 'e-offline' }}">{{ 'ffmpeg готовий' if ffmpeg else 'ffmpeg немає' }}</span><span class="dim">нарізка / унікалізація</span></div>
+  <div class="ts-item"><span class="badge dot {{ 'e-online' if has_key else 's-warming' }}">{{ 'AI-підписи' if has_key else 'підписи за шаблоном' }}</span><span class="dim">{{ 'Anthropic API' if has_key else 'додай ключ у Налаштуваннях для кращих' }}</span></div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h2>AI-підписи й хештеги</h2>
+    <p class="hint">Згенерувати підписи для креативів без них: {{ no_caption_count }} шт.</p>
+    <form method="post" action="/engine/captions"><button class="btn">✦ Згенерувати підписи</button></form>
+  </div>
+
+  <div class="panel">
+    <h2>Нарізати відео</h2>
+    {% if not ffmpeg %}
+    <p class="hint">Потрібен ffmpeg. Встанови й перезапусти сервер:</p>
+    <div class="setup-help"><code>brew install ffmpeg</code> (або завантаж з ffmpeg.org і додай у PATH)</div>
+    {% elif not sources %}
+    <p class="empty">Немає вихідних файлів. Завантаж відео під акаунт (вкладка «Контент»).</p>
+    {% else %}
+    <form method="post" action="/engine/clip" class="form">
+      <label class="wide">Джерело<select name="source">{% for s in sources %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+      <label>Довжина, с<input name="length" type="number" value="30"></label>
+      <label>Кількість<input name="count" type="number" value="5"></label>
+      <label>Ніша<input name="niche" placeholder="геймінг"></label>
+      <button type="submit">Нарізати</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<h2>Креативи <span class="count">{{ creatives|length }}</span></h2>
+{% if creatives %}
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Назва</th><th>Статус</th><th>Ніша</th><th>Підпис</th><th>Хештеги</th><th></th></tr></thead>
+  <tbody>
+  {% for c in creatives %}
+  <tr>
+    <td class="dim">{{ c.id }}</td><td><b>{{ c.title }}</b></td>
+    <td><span class="badge dot c-{{ c.status }}">{{ c.status }}</span></td>
+    <td>{{ c.niche or '—' }}</td>
+    <td class="dim">{{ c.caption or '—' }}</td>
+    <td class="dim">{{ c.hashtags or '—' }}</td>
+    <td class="r">
+      {% if ffmpeg and c.file_path %}
+      <form method="post" action="/engine/uniquify/{{ c.id }}"><button class="btn-ghost btn-sm">Унікалізувати</button></form>
+      {% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Креативів ще немає.</p>{% endif %}
+{% endblock %}

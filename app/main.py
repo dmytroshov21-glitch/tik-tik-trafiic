@@ -1,0 +1,1105 @@
+"""Ядро-дашборд (Етап 0).
+
+FastAPI + серверний рендер (Jinja2). Запуск:
+    .venv/bin/uvicorn app.main:app --reload
+Відкрити: http://127.0.0.1:8000
+"""
+import calendar as calmod
+import json
+import os
+import shutil
+from datetime import date, datetime
+from typing import List
+
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from . import ai, content_engine, device, ios, models, runner
+from .database import Base, engine, get_db
+from .models import (
+    ACCOUNT_STATUSES,
+    CREATIVE_STATUSES,
+    EMULATOR_TYPES,
+    OFFER_VERTICALS,
+    OS_TYPES,
+    PLATFORMS,
+    POST_STATUSES,
+    PROXY_TYPES,
+    WARMUP_STAGES,
+    Account,
+    Creative,
+    Emulator,
+    Event,
+    Machine,
+    Metric,
+    Offer,
+    Post,
+    Proxy,
+    Scenario,
+    Setting,
+    Task,
+)
+
+Base.metadata.create_all(bind=engine)
+
+
+def _ensure_schema():
+    """Легка авто-міграція для нових колонок (SQLite dev)."""
+    if engine.url.get_backend_name() != "sqlite":
+        return
+    with engine.begin() as conn:
+        ecols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(emulators)").fetchall()]
+        if "os" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE emulators ADD COLUMN os VARCHAR DEFAULT 'android'")
+        vcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(events)").fetchall()]
+        for col, ddl in (("action", "VARCHAR"), ("undoable", "INTEGER DEFAULT 0"), ("undone", "INTEGER DEFAULT 0")):
+            if col not in vcols:
+                conn.exec_driver_sql(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
+        pcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(posts)").fetchall()]
+        if "retention" not in pcols:
+            conn.exec_driver_sql("ALTER TABLE posts ADD COLUMN retention FLOAT DEFAULT 0")
+        mcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(metrics)").fetchall()]
+        if "retention" not in mcols:
+            conn.exec_driver_sql("ALTER TABLE metrics ADD COLUMN retention FLOAT DEFAULT 0")
+
+
+try:
+    _ensure_schema()
+except Exception:
+    pass
+
+BASE_DIR = os.path.dirname(__file__)
+PROJECT_ROOT = os.path.dirname(BASE_DIR)
+UPLOAD_DIR = os.path.join(PROJECT_ROOT, "uploads")
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+app = FastAPI(title="Платформа арбітражу органіки — ядро")
+app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), name="static")
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+
+# Фоновий планувальник (виконує задачі за розкладом, коли ввімкнено автозапуск)
+runner.start_scheduler()
+
+
+def _int(v):
+    if v in (None, "", "none", "None"):
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _float(v):
+    if v in (None, ""):
+        return 0.0
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def render(request, name, db, **ctx):
+    base = {
+        "request": request,
+        "platforms": PLATFORMS,
+        "account_statuses": ACCOUNT_STATUSES,
+        "warmup_stages": WARMUP_STAGES,
+        "emulator_types": EMULATOR_TYPES,
+        "os_types": OS_TYPES,
+        "proxy_types": PROXY_TYPES,
+        "creative_statuses": CREATIVE_STATUSES,
+        "post_statuses": POST_STATUSES,
+        "offer_verticals": OFFER_VERTICALS,
+    }
+    base.update(ctx)
+    return templates.TemplateResponse(name, base)
+
+
+# ---------------------- ДАШБОРД ----------------------
+@app.get("/")
+def dashboard(request: Request, db: Session = Depends(get_db)):
+    def count(model):
+        return db.query(func.count(model.id)).scalar() or 0
+
+    by_status = dict(
+        db.query(Account.status, func.count(Account.id)).group_by(Account.status).all()
+    )
+    by_platform = dict(
+        db.query(Account.platform, func.count(Account.id)).group_by(Account.platform).all()
+    )
+
+    totals = db.query(
+        func.coalesce(func.sum(Post.views), 0),
+        func.coalesce(func.sum(Post.clicks), 0),
+        func.coalesce(func.sum(Post.leads), 0),
+        func.coalesce(func.sum(Post.revenue), 0.0),
+    ).one()
+
+    stats = {
+        "accounts": count(Account),
+        "emulators": count(Emulator),
+        "machines": count(Machine),
+        "proxies": count(Proxy),
+        "creatives_ready": db.query(func.count(Creative.id)).filter(Creative.status == "ready").scalar() or 0,
+        "creatives": count(Creative),
+        "offers": count(Offer),
+        "posts": count(Post),
+        "views": int(totals[0]),
+        "clicks": int(totals[1]),
+        "leads": int(totals[2]),
+        "revenue": round(float(totals[3]), 2),
+    }
+    recent_posts = db.query(Post).order_by(Post.posted_at.desc()).limit(8).all()
+    events = db.query(Event).order_by(Event.ts.desc()).limit(8).all()
+    return render(
+        request, "dashboard.html", db,
+        active="dashboard", stats=stats, by_status=by_status,
+        by_platform=by_platform, recent_posts=recent_posts, events=events,
+    )
+
+
+# ---------------------- АКАУНТИ ----------------------
+@app.get("/accounts")
+def accounts_list(request: Request, db: Session = Depends(get_db),
+                  status: str = "", platform: str = ""):
+    q = db.query(Account)
+    if status:
+        q = q.filter(Account.status == status)
+    if platform:
+        q = q.filter(Account.platform == platform)
+    accounts = q.order_by(Account.id.desc()).all()
+    return render(
+        request, "accounts.html", db, active="accounts", accounts=accounts,
+        emulators=db.query(Emulator).all(), proxies=db.query(Proxy).all(),
+        offers=db.query(Offer).all(),
+        f_status=status, f_platform=platform,
+    )
+
+
+@app.post("/accounts/add")
+def accounts_add(
+    db: Session = Depends(get_db),
+    platform: str = Form("tiktok"),
+    username: str = Form(...),
+    status: str = Form("new"),
+    warmup_stage: str = Form("none"),
+    niche: str = Form(""),
+    emulator_id: str = Form(None),
+    proxy_id: str = Form(None),
+    offer_id: str = Form(None),
+    note: str = Form(""),
+):
+    acc = Account(
+        platform=platform, username=username, status=status,
+        warmup_stage=warmup_stage, niche=niche or None, note=note or None,
+        emulator_id=_int(emulator_id), proxy_id=_int(proxy_id), offer_id=_int(offer_id),
+    )
+    db.add(acc)
+    db.flush()
+    # Якщо проксі обрано — позначаємо як зайняте
+    pid = _int(proxy_id)
+    if pid:
+        px = db.get(Proxy, pid)
+        if px:
+            px.status = "assigned"
+    db.add(Event(entity_type="account", entity_id=acc.id, level="info",
+                 action="account_add", undoable=1,
+                 message=f"Додано акаунт {username} ({platform})"))
+    db.commit()
+    return RedirectResponse("/accounts", status_code=303)
+
+
+@app.post("/accounts/{acc_id}/delete")
+def accounts_delete(acc_id: int, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    if acc:
+        db.delete(acc)
+        db.commit()
+    return RedirectResponse("/accounts", status_code=303)
+
+
+# ---------------------- КАРТКА ПРИСТРОЮ (один акаунт = міні-телефон) ----------------------
+@app.get("/accounts/{acc_id}")
+def account_detail(acc_id: int, request: Request, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    if not acc:
+        return RedirectResponse("/accounts", status_code=303)
+    posts = db.query(Post).filter(Post.account_id == acc_id).order_by(Post.posted_at.desc()).all()
+    tasks = db.query(Task).filter(Task.account_id == acc_id).order_by(Task.id.desc()).all()
+    contents = db.query(Creative).filter(Creative.source == f"upload:acc{acc_id}").order_by(Creative.id.desc()).all()
+    events = db.query(Event).filter(Event.entity_type == "account", Event.entity_id == acc_id).order_by(Event.ts.desc()).limit(10).all()
+    return render(
+        request, "account_detail.html", db, active="accounts",
+        acc=acc, posts=posts, tasks=tasks, contents=contents, events=events,
+    )
+
+
+@app.post("/accounts/{acc_id}/upload")
+async def account_upload(
+    acc_id: int,
+    db: Session = Depends(get_db),
+    files: List[UploadFile] = File(...),
+    schedule_post: str = Form("1"),
+):
+    acc = db.get(Account, acc_id)
+    if not acc:
+        return RedirectResponse("/accounts", status_code=303)
+    acc_dir = os.path.join(UPLOAD_DIR, f"account_{acc_id}")
+    os.makedirs(acc_dir, exist_ok=True)
+    added = 0
+    for f in files:
+        if not f or not f.filename:
+            continue
+        dest = os.path.join(acc_dir, f.filename)
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(f.file, out)
+        rel = f"account_{acc_id}/{f.filename}"
+        cr = Creative(
+            title=f.filename, source=f"upload:acc{acc_id}", file_path=rel,
+            status="ready", niche=acc.niche, caption=None,
+        )
+        db.add(cr)
+        db.flush()
+        if schedule_post == "1":
+            db.add(Task(
+                account_id=acc_id, type="post",
+                payload=json.dumps({"creative_id": cr.id, "file": f.filename}),
+                status="queued",
+            ))
+        added += 1
+    if added:
+        db.add(Event(entity_type="account", entity_id=acc_id, level="info",
+                     message=f"Завантажено {added} файл(ів) контенту" + (" → у чергу на публікацію" if schedule_post == "1" else "")))
+    db.commit()
+    return RedirectResponse(f"/accounts/{acc_id}#content", status_code=303)
+
+
+@app.post("/accounts/{acc_id}/scenario")
+def account_scenario(
+    acc_id: int,
+    db: Session = Depends(get_db),
+    name: str = Form("Сценарій"),
+    type: str = Form("post"),
+    steps: str = Form("[]"),
+    schedule: str = Form(""),
+):
+    acc = db.get(Account, acc_id)
+    if not acc:
+        return RedirectResponse("/accounts", status_code=303)
+    sc = Scenario(name=name, type=type, steps=steps, schedule=schedule or None)
+    db.add(sc)
+    db.flush()
+    db.add(Task(account_id=acc_id, scenario_id=sc.id, type=type, payload=steps, status="queued"))
+    db.add(Event(entity_type="scenario", entity_id=sc.id, level="info",
+                 action="scenario", undoable=1,
+                 message=f"Записано сценарій «{name}»"))
+    db.commit()
+    return RedirectResponse(f"/accounts/{acc_id}#actions", status_code=303)
+
+
+@app.post("/tasks/{task_id}/delete")
+def task_delete(task_id: int, request: Request, db: Session = Depends(get_db)):
+    t = db.get(Task, task_id)
+    acc_id = t.account_id if t else None
+    if t:
+        db.delete(t)
+        db.commit()
+    ref = request.headers.get("referer")
+    if ref:
+        return RedirectResponse(ref, status_code=303)
+    return RedirectResponse(f"/accounts/{acc_id}#content" if acc_id else "/accounts", status_code=303)
+
+
+# ---------------------- ЖИВИЙ ЕКРАН (Етап 2: Android ADB / iOS) ----------------------
+def _device_os(acc):
+    if acc and acc.emulator and acc.emulator.os:
+        return acc.emulator.os
+    return "android"
+
+
+def _backend(acc):
+    """Обираємо бекенд керування за ОС пристрою."""
+    return ios if _device_os(acc) == "ios" else device
+
+
+def _serial_for(acc):
+    """Серіал/UDID пристрою для акаунта = adb_serial його емулятора."""
+    if acc and acc.emulator and acc.emulator.adb_serial:
+        return acc.emulator.adb_serial
+    return None
+
+
+@app.get("/accounts/{acc_id}/device_status")
+def device_status(acc_id: int, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    be = _backend(acc)
+    serial = _serial_for(acc)
+    devices = be.list_devices()
+    connected = bool(serial and serial in devices)
+    model = be.device_model(serial) if connected else None
+    size = be.screen_size(serial) if connected else None
+    return {
+        "os": _device_os(acc),
+        "tool": be.TOOL,
+        "tool_available": be.adb_available(),
+        "tool_path": be.ADB,
+        "supports_input": be.supports_input,
+        "serial": serial,
+        "emulator": acc.emulator.name if acc and acc.emulator else None,
+        "devices": devices,
+        "connected": connected,
+        "model": model,
+        "width": size[0] if size else None,
+        "height": size[1] if size else None,
+    }
+
+
+@app.post("/accounts/{acc_id}/connect")
+def device_connect(acc_id: int, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    be = _backend(acc)
+    serial = _serial_for(acc)
+    if not be.adb_available():
+        return {"ok": False, "error": f"{be.TOOL} недоступний"}
+    if not serial:
+        return {"ok": False, "error": "акаунту не призначено пристрій (серіал/UDID)"}
+    if _device_os(acc) == "android" and ":" in serial:  # мережевий емулятор
+        be.connect(serial)
+    ok = be.is_connected(serial)
+    if acc and acc.emulator:
+        acc.emulator.status = "online" if ok else "offline"
+        db.commit()
+    return {"ok": ok, "serial": serial}
+
+
+@app.get("/accounts/{acc_id}/screen.png")
+def device_screen(acc_id: int, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    be = _backend(acc)
+    serial = _serial_for(acc)
+    if not serial or not be.adb_available():
+        raise HTTPException(status_code=503, detail="no device")
+    img = be.screencap(serial)
+    if not img:
+        raise HTTPException(status_code=503, detail="no frame")
+    return Response(content=img, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/accounts/{acc_id}/control")
+def device_control(
+    acc_id: int,
+    db: Session = Depends(get_db),
+    action: str = Form(...),
+    x: str = Form(None),
+    y: str = Form(None),
+    x2: str = Form(None),
+    y2: str = Form(None),
+    app: str = Form(None),
+    text: str = Form(None),
+):
+    acc = db.get(Account, acc_id)
+    be = _backend(acc)
+    serial = _serial_for(acc)
+    if not serial or not be.adb_available():
+        return {"ok": False, "error": "пристрій не підключено"}
+    if action in ("tap", "swipe", "home", "back", "recents", "text") and not be.supports_input:
+        return {"ok": False, "error": "керування iOS — Етап 2b (WebDriverAgent)"}
+    res = None
+    if action == "tap":
+        res = be.tap(serial, _int(x) or 0, _int(y) or 0)
+    elif action == "swipe":
+        res = be.swipe(serial, _int(x) or 0, _int(y) or 0, _int(x2) or 0, _int(y2) or 0)
+    elif action in ("home", "back", "recents"):
+        res = be.keyevent(serial, action)
+    elif action == "launch":
+        res = be.launch(serial, app or "tiktok")
+    elif action == "text":
+        res = be.input_text(serial, text or "")
+    else:
+        return {"ok": False, "error": "невідома дія"}
+    return {"ok": res is not None}
+
+
+# ---------------------- ЕМУЛЯТОРИ / МАШИНИ ----------------------
+@app.get("/emulators")
+def emulators_list(request: Request, db: Session = Depends(get_db)):
+    return render(
+        request, "emulators.html", db, active="emulators",
+        emulators=db.query(Emulator).order_by(Emulator.id.desc()).all(),
+        machines=db.query(Machine).order_by(Machine.id.desc()).all(),
+    )
+
+
+@app.post("/machines/add")
+def machines_add(
+    db: Session = Depends(get_db),
+    name: str = Form(...),
+    host: str = Form("localhost"),
+    capacity: str = Form("10"),
+):
+    db.add(Machine(name=name, host=host, capacity=_int(capacity) or 10))
+    db.commit()
+    return RedirectResponse("/emulators", status_code=303)
+
+
+@app.post("/emulators/add")
+def emulators_add(
+    db: Session = Depends(get_db),
+    name: str = Form(...),
+    os: str = Form("android"),
+    type: str = Form("LDPlayer"),
+    machine_id: str = Form(None),
+    adb_serial: str = Form(""),
+    status: str = Form("offline"),
+):
+    db.add(Emulator(name=name, os=os, type=type, machine_id=_int(machine_id),
+                    adb_serial=adb_serial or None, status=status))
+    db.commit()
+    return RedirectResponse("/emulators", status_code=303)
+
+
+@app.post("/emulators/{emu_id}/delete")
+def emulators_delete(emu_id: int, db: Session = Depends(get_db)):
+    emu = db.get(Emulator, emu_id)
+    if emu:
+        db.delete(emu)
+        db.commit()
+    return RedirectResponse("/emulators", status_code=303)
+
+
+# ---------------------- ПРОКСІ ----------------------
+@app.get("/proxies")
+def proxies_list(request: Request, db: Session = Depends(get_db)):
+    return render(request, "proxies.html", db, active="proxies",
+                  proxies=db.query(Proxy).order_by(Proxy.id.desc()).all())
+
+
+@app.post("/proxies/add")
+def proxies_add(
+    db: Session = Depends(get_db),
+    type: str = Form("mobile"),
+    host: str = Form(...),
+    port: str = Form(None),
+    geo: str = Form(""),
+):
+    db.add(Proxy(type=type, host=host, port=_int(port), geo=geo or None))
+    db.commit()
+    return RedirectResponse("/proxies", status_code=303)
+
+
+@app.post("/proxies/{px_id}/delete")
+def proxies_delete(px_id: int, db: Session = Depends(get_db)):
+    px = db.get(Proxy, px_id)
+    if px:
+        db.delete(px)
+        db.commit()
+    return RedirectResponse("/proxies", status_code=303)
+
+
+# ---------------------- КРЕАТИВИ ----------------------
+@app.get("/creatives")
+def creatives_list(request: Request, db: Session = Depends(get_db)):
+    return render(request, "creatives.html", db, active="creatives",
+                  creatives=db.query(Creative).order_by(Creative.id.desc()).all())
+
+
+@app.post("/creatives/add")
+def creatives_add(
+    db: Session = Depends(get_db),
+    title: str = Form(...),
+    source: str = Form(""),
+    file_path: str = Form(""),
+    status: str = Form("ready"),
+    niche: str = Form(""),
+    caption: str = Form(""),
+    hashtags: str = Form(""),
+):
+    db.add(Creative(title=title, source=source or None, file_path=file_path or None,
+                    status=status, niche=niche or None, caption=caption or None,
+                    hashtags=hashtags or None))
+    db.commit()
+    return RedirectResponse("/creatives", status_code=303)
+
+
+@app.post("/creatives/{cr_id}/delete")
+def creatives_delete(cr_id: int, db: Session = Depends(get_db)):
+    cr = db.get(Creative, cr_id)
+    if cr:
+        db.delete(cr)
+        db.commit()
+    return RedirectResponse("/creatives", status_code=303)
+
+
+# ---------------------- ОФЕРИ ----------------------
+@app.get("/offers")
+def offers_list(request: Request, db: Session = Depends(get_db)):
+    return render(request, "offers.html", db, active="offers",
+                  offers=db.query(Offer).order_by(Offer.id.desc()).all())
+
+
+@app.post("/offers/add")
+def offers_add(
+    db: Session = Depends(get_db),
+    name: str = Form(...),
+    vertical: str = Form("other"),
+    tracking_link: str = Form(""),
+    payout: str = Form("0"),
+    postback_url: str = Form(""),
+):
+    db.add(Offer(name=name, vertical=vertical, tracking_link=tracking_link or None,
+                 payout=_float(payout), postback_url=postback_url or None))
+    db.commit()
+    return RedirectResponse("/offers", status_code=303)
+
+
+@app.post("/offers/{of_id}/delete")
+def offers_delete(of_id: int, db: Session = Depends(get_db)):
+    of = db.get(Offer, of_id)
+    if of:
+        db.delete(of)
+        db.commit()
+    return RedirectResponse("/offers", status_code=303)
+
+
+# ---------------------- ПОСТИ (ручний трекінг) ----------------------
+@app.get("/posts")
+def posts_list(request: Request, db: Session = Depends(get_db)):
+    return render(
+        request, "posts.html", db, active="posts",
+        posts=db.query(Post).order_by(Post.posted_at.desc()).all(),
+        accounts=db.query(Account).all(), creatives=db.query(Creative).all(),
+        offers=db.query(Offer).all(),
+    )
+
+
+@app.post("/posts/add")
+def posts_add(
+    db: Session = Depends(get_db),
+    account_id: str = Form(None),
+    creative_id: str = Form(None),
+    offer_id: str = Form(None),
+    platform: str = Form("tiktok"),
+    url: str = Form(""),
+    status: str = Form("posted"),
+    views: str = Form("0"),
+    likes: str = Form("0"),
+    comments: str = Form("0"),
+    shares: str = Form("0"),
+    clicks: str = Form("0"),
+    leads: str = Form("0"),
+    revenue: str = Form("0"),
+):
+    post = Post(
+        account_id=_int(account_id), creative_id=_int(creative_id), offer_id=_int(offer_id),
+        platform=platform, url=url or None, status=status,
+        views=_int(views) or 0, likes=_int(likes) or 0, comments=_int(comments) or 0,
+        shares=_int(shares) or 0, clicks=_int(clicks) or 0, leads=_int(leads) or 0,
+        revenue=_float(revenue), posted_at=datetime.utcnow(),
+    )
+    db.add(post)
+    aid = _int(account_id)
+    if aid:
+        acc = db.get(Account, aid)
+        if acc:
+            acc.last_post_at = datetime.utcnow()
+    cid = _int(creative_id)
+    if cid:
+        cr = db.get(Creative, cid)
+        if cr:
+            cr.used_count = (cr.used_count or 0) + 1
+            if cr.status == "ready":
+                cr.status = "used"
+    db.commit()
+    return RedirectResponse("/posts", status_code=303)
+
+
+@app.post("/posts/{post_id}/delete")
+def posts_delete(post_id: int, db: Session = Depends(get_db)):
+    post = db.get(Post, post_id)
+    if post:
+        db.delete(post)
+        db.commit()
+    return RedirectResponse("/posts", status_code=303)
+
+
+# ---------------------- НАЛАШТУВАННЯ ----------------------
+def get_setting(db, key, default=""):
+    s = db.query(Setting).filter(Setting.key == key).first()
+    return s.value if s and s.value is not None else default
+
+
+def set_setting(db, key, value):
+    s = db.query(Setting).filter(Setting.key == key).first()
+    if s:
+        s.value = value
+    else:
+        db.add(Setting(key=key, value=value))
+
+
+@app.get("/settings")
+def settings_page(request: Request, db: Session = Depends(get_db)):
+    s = {
+        "anthropic_api_key": get_setting(db, "anthropic_api_key", ""),
+        "ai_model": get_setting(db, "ai_model", ai.DEFAULT_MODEL),
+        "default_platform": get_setting(db, "default_platform", "tiktok"),
+        "default_niche": get_setting(db, "default_niche", ""),
+        "daily_limit": get_setting(db, "daily_limit", "3"),
+    }
+    return render(request, "settings.html", db, active="settings", s=s,
+                  adb=device.adb_available(), adb_path=device.ADB,
+                  ios_ok=ios.adb_available(), upload_dir=UPLOAD_DIR,
+                  db_url=str(engine.url))
+
+
+@app.post("/settings")
+def settings_save(
+    db: Session = Depends(get_db),
+    anthropic_api_key: str = Form(""),
+    ai_model: str = Form(""),
+    default_platform: str = Form("tiktok"),
+    default_niche: str = Form(""),
+    daily_limit: str = Form("3"),
+):
+    # Порожнє поле ключа = не змінювати (щоб не стирати збережений)
+    if anthropic_api_key.strip():
+        set_setting(db, "anthropic_api_key", anthropic_api_key.strip())
+    set_setting(db, "ai_model", ai_model or ai.DEFAULT_MODEL)
+    set_setting(db, "default_platform", default_platform)
+    set_setting(db, "default_niche", default_niche)
+    set_setting(db, "daily_limit", daily_limit)
+    db.commit()
+    return RedirectResponse("/settings", status_code=303)
+
+
+# ---------------------- AI-АНАЛІТИКА ----------------------
+def _ai_summary(db):
+    by_status = dict(db.query(Account.status, func.count(Account.id)).group_by(Account.status).all())
+    by_platform = dict(db.query(Account.platform, func.count(Account.id)).group_by(Account.platform).all())
+    by_niche = dict(db.query(Account.niche, func.count(Account.id)).group_by(Account.niche).all())
+    totals = db.query(
+        func.coalesce(func.sum(Post.views), 0),
+        func.coalesce(func.sum(Post.clicks), 0),
+        func.coalesce(func.sum(Post.revenue), 0.0),
+    ).one()
+    top = [{
+        "platform": p.platform,
+        "account": p.account.username if p.account else None,
+        "views": p.views, "clicks": p.clicks, "revenue": p.revenue,
+    } for p in db.query(Post).order_by(Post.views.desc()).limit(8).all()]
+    return {
+        "accounts_by_status": by_status,
+        "accounts_by_platform": by_platform,
+        "accounts_by_niche": {k: v for k, v in by_niche.items() if k},
+        "totals": {"views": int(totals[0]), "clicks": int(totals[1]), "revenue": float(totals[2])},
+        "top_posts": top,
+    }
+
+
+@app.get("/ai")
+def ai_page(request: Request, db: Session = Depends(get_db)):
+    key = get_setting(db, "anthropic_api_key")
+    return render(request, "ai.html", db, active="ai",
+                  has_key=bool(key), model=get_setting(db, "ai_model", ai.DEFAULT_MODEL),
+                  result=None, summary=_ai_summary(db))
+
+
+@app.post("/ai/run")
+def ai_run(request: Request, db: Session = Depends(get_db)):
+    key = get_setting(db, "anthropic_api_key")
+    model = get_setting(db, "ai_model", ai.DEFAULT_MODEL)
+    summary = _ai_summary(db)
+    result = ai.analyze(key, summary, model)
+    db.add(Event(entity_type="system", level="info", message="Запущено AI-аналіз"))
+    db.commit()
+    return render(request, "ai.html", db, active="ai",
+                  has_key=bool(key), model=model, result=result, summary=summary)
+
+
+# ---------------------- ВІДМІНА ДІЙ (журнал) ----------------------
+@app.post("/events/{event_id}/undo")
+def event_undo(event_id: int, request: Request, db: Session = Depends(get_db)):
+    ev = db.get(Event, event_id)
+    if ev and ev.undoable and not ev.undone:
+        if ev.action == "account_add":
+            a = db.get(Account, ev.entity_id)
+            if a:
+                db.delete(a)
+        elif ev.action == "scenario":
+            for t in db.query(Task).filter(Task.scenario_id == ev.entity_id).all():
+                db.delete(t)
+            sc = db.get(Scenario, ev.entity_id)
+            if sc:
+                db.delete(sc)
+        elif ev.action == "post_run":
+            p = db.get(Post, ev.entity_id)
+            if p:
+                db.delete(p)
+        ev.undone = 1
+        db.add(Event(entity_type="system", level="warning", message=f"Відмінено: {ev.message}"))
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/"), status_code=303)
+
+
+# ---------------------- ПЕРЕВІРКА ПІДКЛЮЧЕННЯ ----------------------
+@app.post("/emulators/{emu_id}/check")
+def emulator_check(emu_id: int, request: Request, db: Session = Depends(get_db)):
+    e = db.get(Emulator, emu_id)
+    if e:
+        be = ios if e.os == "ios" else device
+        ok = bool(e.adb_serial) and be.adb_available() and be.is_connected(e.adb_serial)
+        e.status = "online" if ok else "offline"
+        db.add(Event(entity_type="emulator", entity_id=e.id, level="info" if ok else "warning",
+                     message=f"Перевірка {e.name}: {'онлайн' if ok else 'офлайн'}"))
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/emulators"), status_code=303)
+
+
+@app.post("/machines/{mid}/check")
+def machine_check(mid: int, request: Request, db: Session = Depends(get_db)):
+    m = db.get(Machine, mid)
+    if m:
+        online = db.query(func.count(Emulator.id)).filter(
+            Emulator.machine_id == mid, Emulator.status.in_(("online", "running"))).scalar() or 0
+        m.status = "online"
+        db.add(Event(entity_type="machine", entity_id=m.id, level="info",
+                     message=f"Перевірка {m.name}: {online} активних емуляторів"))
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/emulators"), status_code=303)
+
+
+# ---------------------- АВТООНОВЛЕННЯ ДАШБОРДУ (JSON) ----------------------
+@app.get("/api/dashboard")
+def api_dashboard(db: Session = Depends(get_db)):
+    totals = db.query(
+        func.coalesce(func.sum(Post.views), 0),
+        func.coalesce(func.sum(Post.clicks), 0),
+        func.coalesce(func.sum(Post.leads), 0),
+        func.coalesce(func.sum(Post.revenue), 0.0),
+    ).one()
+    recent = [{
+        "platform": p.platform,
+        "account": p.account.username if p.account else "—",
+        "account_id": p.account_id,
+        "views": p.views, "clicks": p.clicks, "revenue": p.revenue,
+        "when": p.posted_at.strftime("%d.%m %H:%M") if p.posted_at else "",
+    } for p in db.query(Post).order_by(Post.posted_at.desc()).limit(8).all()]
+    return {
+        "views": int(totals[0]), "clicks": int(totals[1]),
+        "leads": int(totals[2]), "revenue": round(float(totals[3]), 2),
+        "accounts": db.query(func.count(Account.id)).scalar() or 0,
+        "posts": db.query(func.count(Post.id)).scalar() or 0,
+        "recent": recent,
+        "ts": datetime.utcnow().strftime("%H:%M:%S"),
+    }
+
+
+# ---------------------- ПЛАНУВАЛЬНИК (календар на місяць) ----------------------
+_MONTHS = ["", "Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень",
+           "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"]
+
+
+@app.get("/calendar")
+def calendar_page(request: Request, db: Session = Depends(get_db), year: int = 0, month: int = 0):
+    today = date.today()
+    y = year or today.year
+    m = month or today.month
+    acc_map = {a.id: a for a in db.query(Account).all()}
+    cr_map = {c.id: c.title for c in db.query(Creative).all()}
+    by_day = {}
+    for t in db.query(Task).filter(Task.run_at.isnot(None)).all():
+        if t.run_at and t.run_at.year == y and t.run_at.month == m:
+            try:
+                payload = json.loads(t.payload) if t.payload else {}
+            except Exception:
+                payload = {}
+            acc = acc_map.get(t.account_id)
+            by_day.setdefault(t.run_at.day, []).append({
+                "id": t.id, "time": t.run_at.strftime("%H:%M"),
+                "account": acc.username if acc else "—",
+                "platform": acc.platform if acc else "",
+                "creative": cr_map.get(payload.get("creative_id"), "—"),
+                "status": t.status,
+            })
+    weeks = calmod.Calendar(firstweekday=0).monthdayscalendar(y, m)
+    pm, py = (m - 1, y) if m > 1 else (12, y - 1)
+    nm, ny = (m + 1, y) if m < 12 else (1, y + 1)
+    return render(
+        request, "calendar.html", db, active="calendar",
+        year=y, month=m, month_name=_MONTHS[m], weeks=weeks, by_day=by_day,
+        today_day=(today.day if (today.year == y and today.month == m) else 0),
+        prev={"y": py, "m": pm}, next={"y": ny, "m": nm},
+        total=sum(len(v) for v in by_day.values()),
+        accounts=db.query(Account).all(),
+        creatives=db.query(Creative).order_by(Creative.id.desc()).all(),
+    )
+
+
+@app.post("/calendar/add")
+def calendar_add(
+    db: Session = Depends(get_db),
+    account_id: str = Form(None),
+    creative_id: str = Form(None),
+    day: str = Form(...),
+    time: str = Form("10:00"),
+):
+    try:
+        dt = datetime.strptime(f"{day} {time}", "%Y-%m-%d %H:%M")
+    except Exception:
+        dt = datetime.utcnow()
+    aid = _int(account_id)
+    cid = _int(creative_id)
+    acc = db.get(Account, aid) if aid else None
+    db.add(Task(account_id=aid, type="post", run_at=dt, status="queued",
+                payload=json.dumps({"creative_id": cid})))
+    db.add(Event(entity_type="account", entity_id=aid or 0, level="info",
+                 message=f"Заплановано пост на {dt.strftime('%d.%m %H:%M')}"
+                         + (f" · {acc.username}" if acc else "")))
+    db.commit()
+    return RedirectResponse(f"/calendar?year={dt.year}&month={dt.month}", status_code=303)
+
+
+# ---------------------- ЗАДАЧІ / ВИКОНАННЯ ЧЕРГИ (Етап 3) ----------------------
+@app.get("/tasks")
+def tasks_page(request: Request, db: Session = Depends(get_db)):
+    acc_map = {a.id: a for a in db.query(Account).all()}
+    cr_map = {c.id: c.title for c in db.query(Creative).all()}
+    rows = []
+    for t in db.query(Task).order_by(Task.id.desc()).all():
+        try:
+            payload = json.loads(t.payload) if t.payload else {}
+        except Exception:
+            payload = {}
+        try:
+            result = json.loads(t.result) if t.result else None
+        except Exception:
+            result = None
+        acc = acc_map.get(t.account_id)
+        rows.append({
+            "id": t.id, "account": acc.username if acc else "—", "type": t.type,
+            "when": t.run_at.strftime("%d.%m %H:%M") if t.run_at else "—",
+            "status": t.status,
+            "creative": cr_map.get(payload.get("creative_id"), "") if isinstance(payload, dict) else "",
+            "mode": (result or {}).get("mode") if isinstance(result, dict) else None,
+            "log": (result or {}).get("log", []) if isinstance(result, dict) else [],
+            "error": t.error,
+        })
+    counts = dict(db.query(Task.status, func.count(Task.id)).group_by(Task.status).all())
+    return render(request, "tasks.html", db, active="tasks", rows=rows, counts=counts,
+                  autorun=(get_setting(db, "autorun", "0") == "1"))
+
+
+@app.post("/tasks/{task_id}/run")
+def task_run(task_id: int, request: Request, db: Session = Depends(get_db)):
+    t = db.get(Task, task_id)
+    if t and t.status in ("queued", "error"):
+        runner.execute_task(db, t)
+    return RedirectResponse(request.headers.get("referer", "/tasks"), status_code=303)
+
+
+@app.post("/tasks/run_all")
+def tasks_run_all(request: Request, db: Session = Depends(get_db)):
+    n = runner.run_all_queued(db)
+    db.add(Event(entity_type="system", level="info", message=f"Запущено чергу вручну: {n} задач"))
+    db.commit()
+    return RedirectResponse(request.headers.get("referer", "/tasks"), status_code=303)
+
+
+@app.post("/tasks/autorun")
+def tasks_autorun(request: Request, db: Session = Depends(get_db), enabled: str = Form("0")):
+    set_setting(db, "autorun", "1" if enabled == "1" else "0")
+    db.add(Event(entity_type="system", level="info",
+                 message="Автозапуск черги " + ("увімкнено" if enabled == "1" else "вимкнено")))
+    db.commit()
+    return RedirectResponse(request.headers.get("referer", "/tasks"), status_code=303)
+
+
+# ---------------------- КОНТЕНТ-ДВИЖОК (Етап 1) ----------------------
+def _list_sources():
+    out = []
+    for root, _, files in os.walk(UPLOAD_DIR):
+        for f in files:
+            full = os.path.join(root, f)
+            if os.path.relpath(root, UPLOAD_DIR).startswith("engine"):
+                continue
+            out.append(os.path.relpath(full, UPLOAD_DIR))
+    return sorted(out)
+
+
+@app.get("/engine")
+def engine_page(request: Request, db: Session = Depends(get_db)):
+    creatives = db.query(Creative).order_by(Creative.id.desc()).all()
+    no_caption = sum(1 for c in creatives if not c.caption)
+    return render(request, "engine.html", db, active="engine",
+                  ffmpeg=content_engine.ffmpeg_available(),
+                  has_key=bool(get_setting(db, "anthropic_api_key")),
+                  creatives=creatives, no_caption_count=no_caption,
+                  sources=_list_sources())
+
+
+@app.post("/engine/captions")
+def engine_captions(db: Session = Depends(get_db)):
+    key = get_setting(db, "anthropic_api_key")
+    model = get_setting(db, "ai_model", ai.DEFAULT_MODEL)
+    n = 0
+    for c in db.query(Creative).all():
+        if c.caption:
+            continue
+        res = content_engine.caption_ai(key, c.niche, c.title, "tiktok", model) if key else None
+        if res and res[0]:
+            c.caption, c.hashtags = res[0], (res[1] or c.hashtags)
+        else:
+            cap, tags = content_engine.caption_local(c.niche, c.title)
+            c.caption = cap
+            c.hashtags = c.hashtags or tags
+        n += 1
+    db.add(Event(entity_type="system", level="info",
+                 message=f"Згенеровано підписи: {n} креативів" + (" (AI)" if key else " (шаблони)")))
+    db.commit()
+    return RedirectResponse("/engine", status_code=303)
+
+
+@app.post("/engine/clip")
+def engine_clip(
+    db: Session = Depends(get_db),
+    source: str = Form(...),
+    length: str = Form("30"),
+    count: str = Form("5"),
+    niche: str = Form(""),
+):
+    src = os.path.join(UPLOAD_DIR, source)
+    out_dir = os.path.join(UPLOAD_DIR, "engine")
+    clips = content_engine.clip(src, out_dir, _int(length) or 30, _int(count) or 5)
+    made = 0
+    for p in clips:
+        rel = os.path.relpath(p, UPLOAD_DIR)
+        cap, tags = content_engine.caption_local(niche)
+        db.add(Creative(title=os.path.basename(p), source="engine:clip", file_path=rel,
+                        status="ready", niche=niche or None, caption=cap, hashtags=tags))
+        made += 1
+    db.add(Event(entity_type="system", level="info" if made else "warning",
+                 message=(f"Нарізка: створено {made} кліпів" if made
+                          else "Нарізка не вдалася (немає ffmpeg або файлу)")))
+    db.commit()
+    return RedirectResponse("/engine", status_code=303)
+
+
+@app.post("/engine/uniquify/{creative_id}")
+def engine_uniquify(creative_id: int, db: Session = Depends(get_db)):
+    c = db.get(Creative, creative_id)
+    if c and c.file_path:
+        src = os.path.join(UPLOAD_DIR, c.file_path)
+        out_dir = os.path.join(UPLOAD_DIR, "engine")
+        os.makedirs(out_dir, exist_ok=True)
+        out = os.path.join(out_dir, f"uniq_{creative_id}_{os.path.basename(c.file_path)}")
+        res = content_engine.uniquify(src, out)
+        if res:
+            rel = os.path.relpath(res, UPLOAD_DIR)
+            cap, tags = content_engine.caption_local(c.niche, c.title)
+            db.add(Creative(title=f"{c.title} (унік.)", source="engine:uniquify", file_path=rel,
+                            status="ready", niche=c.niche, caption=cap, hashtags=tags))
+            db.add(Event(entity_type="system", level="info", message=f"Унікалізовано: {c.title}"))
+        else:
+            db.add(Event(entity_type="system", level="warning",
+                         message="Унікалізація не вдалася (немає ffmpeg або файлу)"))
+        db.commit()
+    return RedirectResponse("/engine", status_code=303)
+
+
+# ---------------------- ТРЕКІНГ МЕТРИК (Етап 4) ----------------------
+def _offer_url(post):
+    offer = post.offer or (post.account.offer if post.account else None)
+    if offer and offer.tracking_link:
+        link = offer.tracking_link
+        sep = "&" if "?" in link else "?"
+        return f"{link}{sep}sub1={post.id}&sub2={post.account_id or ''}"
+    return None
+
+
+@app.get("/r/{post_id}")
+def click_redirect(post_id: int, db: Session = Depends(get_db)):
+    """Трекер кліків: рахує клік і веде на офер."""
+    post = db.get(Post, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="no post")
+    post.clicks = (post.clicks or 0) + 1
+    db.add(Metric(entity_type="post", entity_id=post.id, clicks=1))
+    db.commit()
+    return RedirectResponse(_offer_url(post) or "/", status_code=302)
+
+
+@app.get("/postback")
+def postback(db: Session = Depends(get_db), post: str = "", event: str = "lead",
+            payout: str = "0", token: str = ""):
+    """Вхідний CPA-постбек від мережі: зараховує лід/продаж посту."""
+    tok = get_setting(db, "postback_token", "")
+    if tok and token != tok:
+        return {"ok": False, "error": "invalid token"}
+    p = db.get(Post, _int(post)) if _int(post) else None
+    if not p:
+        return {"ok": False, "error": "post not found"}
+    pay = _float(payout)
+    if event in ("lead", "sale", "conversion", "reg", "dep"):
+        p.leads = (p.leads or 0) + 1
+        p.revenue = (p.revenue or 0) + pay
+        db.add(Metric(entity_type="post", entity_id=p.id, leads=1, revenue=pay))
+    elif event == "click":
+        p.clicks = (p.clicks or 0) + 1
+        db.add(Metric(entity_type="post", entity_id=p.id, clicks=1))
+    db.add(Event(entity_type="post", entity_id=p.id, level="info",
+                 message=f"Постбек: {event} +${pay} (пост #{p.id})"))
+    db.commit()
+    return {"ok": True, "post": p.id, "event": event, "payout": pay}
+
+
+@app.post("/metrics/snapshot")
+def metrics_snapshot(request: Request, db: Session = Depends(get_db)):
+    n = 0
+    for p in db.query(Post).all():
+        db.add(Metric(entity_type="post", entity_id=p.id, views=p.views, likes=p.likes,
+                      clicks=p.clicks, leads=p.leads, revenue=p.revenue, retention=p.retention or 0))
+        n += 1
+    db.add(Event(entity_type="system", level="info", message=f"Знімок метрик: {n} постів"))
+    db.commit()
+    return RedirectResponse(request.headers.get("referer", "/tracking"), status_code=303)
+
+
+@app.post("/tracking/token")
+def tracking_token(request: Request, db: Session = Depends(get_db), postback_token: str = Form("")):
+    set_setting(db, "postback_token", postback_token.strip())
+    db.commit()
+    return RedirectResponse("/tracking", status_code=303)
+
+
+@app.get("/tracking")
+def tracking_page(request: Request, db: Session = Depends(get_db)):
+    posts = db.query(Post).order_by(Post.posted_at.desc()).all()
+    base = str(request.base_url).rstrip("/")
+    rows = []
+    for p in posts:
+        offer = p.offer or (p.account.offer if p.account else None)
+        rows.append({
+            "id": p.id, "account": p.account.username if p.account else "—",
+            "platform": p.platform, "views": p.views, "clicks": p.clicks,
+            "leads": p.leads, "revenue": p.revenue, "retention": p.retention or 0,
+            "track": f"{base}/r/{p.id}", "offer": offer.name if offer else "—",
+        })
+    history = db.query(Metric).order_by(Metric.ts.desc()).limit(25).all()
+    tok = get_setting(db, "postback_token", "")
+    postback_url = f"{base}/postback?post={{POST_ID}}&event=lead&payout={{PAYOUT}}" + (f"&token={tok}" if tok else "")
+    totals = db.query(
+        func.coalesce(func.sum(Post.views), 0),
+        func.coalesce(func.sum(Post.clicks), 0),
+        func.coalesce(func.sum(Post.leads), 0),
+        func.coalesce(func.sum(Post.revenue), 0.0),
+    ).one()
+    return render(request, "tracking.html", db, active="tracking", rows=rows, history=history,
+                  postback_url=postback_url, token=tok,
+                  snapshots=db.query(func.count(Metric.id)).scalar() or 0,
+                  totals={"views": int(totals[0]), "clicks": int(totals[1]),
+                          "leads": int(totals[2]), "revenue": round(float(totals[3]), 2)})
