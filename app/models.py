@@ -22,6 +22,7 @@ from .database import Base
 # --- Довідники значень (для випадаючих списків в UI) ---
 PLATFORMS = ["tiktok", "youtube", "instagram"]
 ACCOUNT_STATUSES = ["new", "warming", "active", "banned", "checkpoint"]
+CONNECTION_MODES = ["device", "api"]  # як акаунт «заходить»: емулятор або офіційний API
 WARMUP_STAGES = ["none", "day1", "day2", "day3", "ready"]
 OS_TYPES = ["android", "ios"]
 EMULATOR_TYPES = ["LDPlayer", "MEmu", "redroid", "BlueStacks", "Genymotion",
@@ -31,6 +32,17 @@ PROXY_HEALTH = ["ok", "slow", "dead", "unknown"]
 CREATIVE_STATUSES = ["raw", "clipped", "unique", "ready", "used"]
 POST_STATUSES = ["scheduled", "posted", "failed", "removed"]
 OFFER_VERTICALS = ["dating", "crypto", "nutra", "gambling", "apps", "finance", "other"]
+
+
+class Group(Base):
+    """Група акаунтів — щоб запускати сценарій/постинг одразу на багатьох (ферма)."""
+    __tablename__ = "groups"
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+    note = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    accounts = relationship("Account", back_populates="group")
 
 
 class Machine(Base):
@@ -111,10 +123,20 @@ class Account(Base):
     niche = Column(String)
     note = Column(Text)
 
+    # Як акаунт підключається/«заходить»: device (емулятор) або api (OAuth).
+    connection_mode = Column(String, default="device")
+    login_email = Column(String)        # пошта акаунта (пароль НЕ зберігаємо)
+    api_access_token = Column(Text)      # OAuth access token (api-режим)
+    api_refresh_token = Column(Text)     # OAuth refresh token
+    api_expiry = Column(DateTime)        # коли протухає access token
+    api_external_id = Column(String)     # id каналу/профілю на платформі
+    api_external_name = Column(String)   # назва каналу/профілю
+
     emulator_id = Column(Integer, ForeignKey("emulators.id"))
     proxy_id = Column(Integer, ForeignKey("proxies.id"))
     fingerprint_id = Column(Integer, ForeignKey("fingerprints.id"))
     offer_id = Column(Integer, ForeignKey("offers.id"))
+    group_id = Column(Integer, ForeignKey("groups.id"))
 
     created_at = Column(DateTime, default=datetime.utcnow)
     last_post_at = Column(DateTime)
@@ -123,6 +145,7 @@ class Account(Base):
     proxy = relationship("Proxy", back_populates="accounts")
     fingerprint = relationship("Fingerprint", back_populates="accounts")
     offer = relationship("Offer", back_populates="accounts")
+    group = relationship("Group", back_populates="accounts")
     posts = relationship("Post", back_populates="account")
 
 

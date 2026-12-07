@@ -19,6 +19,25 @@
     <label>Платформа за замовч.<select name="default_platform">{% for p in platforms %}<option {{ 'selected' if p==s.default_platform else '' }}>{{ p }}</option>{% endfor %}</select></label>
     <label>Ніша за замовч.<input name="default_niche" value="{{ s.default_niche }}"></label>
     <label>Постів/день на акаунт<input name="daily_limit" type="number" value="{{ s.daily_limit }}"></label>
+
+    <label class="wide">Публічний базовий URL <span class="dim">(для OAuth-callback і постингу TikTok/IG; напр. адреса cloudflared)</span>
+      <input name="public_base_url" value="{{ s.public_base_url }}" placeholder="https://xxxx.trycloudflare.com"></label>
+
+    <h3 class="wide" style="margin:6px 0 0">Інтеграції — вхід через API</h3>
+    <div class="wide tool-status">
+      <div class="ts-item"><span class="badge dot {{ 'e-online' if prov_status.youtube else 'e-offline' }}">YouTube {{ 'готово' if prov_status.youtube else 'не налашт.' }}</span></div>
+      <div class="ts-item"><span class="badge dot {{ 'e-online' if prov_status.tiktok else 'e-offline' }}">TikTok {{ 'готово' if prov_status.tiktok else 'не налашт.' }}</span></div>
+      <div class="ts-item"><span class="badge dot {{ 'e-online' if prov_status.instagram else 'e-offline' }}">Instagram {{ 'готово' if prov_status.instagram else 'не налашт.' }}</span></div>
+    </div>
+    <p class="wide hint">Redirect URI для OAuth: <code>{{ s.public_base_url or 'ТВІЙ_URL' }}/oauth/youtube/callback</code> (і <code>/oauth/tiktok/callback</code>). Додай його в налаштування додатка на платформі.</p>
+
+    <label>YouTube Client ID<input name="youtube_client_id" value="{{ s.youtube_client_id }}" placeholder="…apps.googleusercontent.com"></label>
+    <label>YouTube Client Secret {% if s.youtube_client_secret %}<span class="dim">(збережено)</span>{% endif %}<input name="youtube_client_secret" type="password" autocomplete="off" placeholder="{{ '••••••' if s.youtube_client_secret else 'GOCSPX-…' }}"></label>
+    <label>TikTok Client Key<input name="tiktok_client_key" value="{{ s.tiktok_client_key }}" placeholder="awxxxxxxxx"></label>
+    <label>TikTok Client Secret {% if s.tiktok_client_secret %}<span class="dim">(збережено)</span>{% endif %}<input name="tiktok_client_secret" type="password" autocomplete="off" placeholder="{{ '••••••' if s.tiktok_client_secret else '' }}"></label>
+    <label>Instagram User ID<input name="instagram_user_id" value="{{ s.instagram_user_id }}" placeholder="178414…"></label>
+    <label>Instagram Access Token {% if s.instagram_access_token %}<span class="dim">(збережено)</span>{% endif %}<input name="instagram_access_token" type="password" autocomplete="off" placeholder="{{ '••••••' if s.instagram_access_token else 'EAAG…' }}"></label>
+
     <button type="submit">Зберегти</button>
   </form>
 </div>

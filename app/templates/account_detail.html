@@ -29,6 +29,7 @@
   <div class="device-main">
     <div class="tabs">
       <button class="tab active" data-tab="content">Контент</button>
+      <button class="tab" data-tab="connection">Підключення</button>
       <button class="tab" data-tab="actions">Дії / сценарій</button>
       <button class="tab" data-tab="posts">Пости ({{ posts|length }})</button>
       <button class="tab" data-tab="info">Інфо</button>
@@ -115,6 +116,61 @@
       {% else %}<p class="empty">Сценаріїв ще немає.</p>{% endif %}
     </div>
 
+    <!-- ПІДКЛЮЧЕННЯ -->
+    <div class="tabpanel" id="connection">
+      <p class="hint">Два способи, як акаунт «заходить» і постить. Паролі не вводяться й не зберігаються.</p>
+
+      <div class="panel">
+        <h2>Режим підключення</h2>
+        <form method="post" action="/accounts/{{ acc.id }}/connection" class="form">
+          <label>Спосіб
+            <select name="connection_mode">
+              <option value="device" {{ 'selected' if acc.connection_mode!='api' else '' }}>Пристрій (емулятор)</option>
+              <option value="api" {{ 'selected' if acc.connection_mode=='api' else '' }}>API (офіційний OAuth)</option>
+            </select>
+          </label>
+          <label>Пошта акаунта<input name="login_email" value="{{ acc.login_email or '' }}" placeholder="email (пароль не зберігаємо)"></label>
+          <button type="submit">Зберегти</button>
+        </form>
+      </div>
+
+      {% if acc.connection_mode == 'api' %}
+      <div class="panel">
+        <h2>Вхід через API · {{ acc.platform }}</h2>
+        {% if not conn.provider_configured %}
+          <p class="hint">Спершу додай креденшли додатка <b>{{ acc.platform }}</b> у <a href="/settings">Налаштуваннях</a> (розділ «Інтеграції»). Без них OAuth недоступний.</p>
+        {% elif conn.oauth_platform %}
+          {% if conn.connected %}
+            <p><span class="badge e-online">під'єднано</span> {{ acc.api_external_name or '' }}</p>
+            <div class="rec-save">
+              <a class="btn" href="/accounts/{{ acc.id }}/oauth/{{ acc.platform }}/start">Переавторизувати</a>
+              <form method="post" action="/accounts/{{ acc.id }}/disconnect"><button class="del">Від'єднати</button></form>
+            </div>
+          {% else %}
+            <p class="hint">Натисни, щоб відкрити вікно згоди {{ acc.platform }} і під'єднати акаунт.</p>
+            <a class="btn" href="/accounts/{{ acc.id }}/oauth/{{ acc.platform }}/start">Під'єднати {{ acc.platform }}</a>
+          {% endif %}
+        {% else %}
+          <p><span class="badge e-online">додаток налаштовано</span></p>
+          <p class="hint">Instagram публікує через API бізнес-акаунта (токен у Налаштуваннях) — окремий OAuth на акаунт не потрібен. Відео має бути за публічним URL.</p>
+        {% endif %}
+        {% if not conn.public_base_url and acc.platform in ('tiktok','instagram') %}
+          <p class="hint">⚠️ Для {{ acc.platform }} постинг бере відео за <b>публічним URL</b>. Вкажи «Публічний базовий URL» у <a href="/settings">Налаштуваннях</a> (напр. адресу cloudflared).</p>
+        {% endif %}
+      </div>
+      {% else %}
+      <div class="panel">
+        <h2>Вхід через пристрій (емулятор)</h2>
+        <ol class="howto">
+          <li>Признач акаунту емулятор (вкладка «Інфо» / сторінка «Пристрої»), або підніми Docker-ферму на сторінці «Docker-ферма».</li>
+          <li>Відкрий живий екран (ліворуч) і <b>залогінься в акаунт вручну один раз</b> — сесія збережеться на пристрої.</li>
+          <li>Далі ферма працює 24/7: постинг і дії виконуються за записаним сценарієм (вкладка «Дії / сценарій»).</li>
+        </ol>
+        <p class="hint">Автоматичне введення паролів не робиться — лише ручний вхід один раз, потім автоматика по вже-залогіненій сесії.</p>
+      </div>
+      {% endif %}
+    </div>
+
     <!-- ПОСТИ -->
     <div class="tabpanel" id="posts">
       {% if posts %}
@@ -136,6 +192,8 @@
     <div class="tabpanel" id="info">
       <table class="kv">
         <tr><td>Платформа</td><td>{{ acc.platform }}</td></tr>
+        <tr><td>Підключення</td><td>{{ 'API (OAuth)' if acc.connection_mode=='api' else 'Пристрій (емулятор)' }}</td></tr>
+        <tr><td>Пошта</td><td class="dim">{{ acc.login_email or '—' }}</td></tr>
         <tr><td>Статус</td><td><span class="badge s-{{ acc.status }}">{{ acc.status }}</span></td></tr>
         <tr><td>Прогрів</td><td>{{ acc.warmup_stage }}</td></tr>
         <tr><td>Ніша</td><td>{{ acc.niche or '—' }}</td></tr>

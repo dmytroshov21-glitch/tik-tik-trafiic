@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Групи{% endblock %}
+{% block content %}
+<h1>Групи акаунтів <span class="count">{{ groups|length }}</span></h1>
+<p class="sub">Об'єднуй акаунти в групи й запускай сценарій або постинг одразу на всю групу — як на фермі.</p>
+
+<details class="addform">
+  <summary>+ Створити групу</summary>
+  <form method="post" action="/groups/add" class="form">
+    <label>Назва<input name="name" required placeholder="напр. TikTok · гейм · US"></label>
+    <label class="wide">Нотатка<input name="note"></label>
+    <button type="submit">Створити</button>
+  </form>
+</details>
+
+{% if groups %}
+{% for g in groups %}
+{% set mem = members[g.id] %}
+<div class="panel">
+  <div class="phead" style="margin-bottom:8px">
+    <div><h2 style="margin:0">{{ g.name }} <span class="count">{{ mem|length }}</span></h2>
+      {% if g.note %}<p class="sub" style="margin:2px 0 0">{{ g.note }}</p>{% endif %}</div>
+    <form method="post" action="/groups/{{ g.id }}/delete" onsubmit="return confirm('Видалити групу «{{ g.name }}»? Акаунти лишаться, лише вийдуть із групи.')">
+      <button class="del">видалити групу</button>
+    </form>
+  </div>
+
+  <!-- Пакетні дії -->
+  <div class="group-actions">
+    <form method="post" action="/groups/{{ g.id }}/run" class="inline-form">
+      <input type="hidden" name="action" value="scenario">
+      <select name="scenario_id" required>
+        <option value="">— сценарій —</option>
+        {% for s in scenarios %}<option value="{{ s.id }}">{{ s.name }} ({{ s.type }})</option>{% endfor %}
+      </select>
+      <label class="chk sm"><input type="checkbox" name="run_now" value="1"> зараз</label>
+      <button type="submit" {{ 'disabled' if not mem or not scenarios else '' }}>▶ Запустити сценарій на групі</button>
+    </form>
+    <form method="post" action="/groups/{{ g.id }}/run" class="inline-form">
+      <input type="hidden" name="action" value="post">
+      <select name="creative_id" required>
+        <option value="">— креатив —</option>
+        {% for c in creatives %}<option value="{{ c.id }}">{{ c.title }}</option>{% endfor %}
+      </select>
+      <label class="chk sm"><input type="checkbox" name="run_now" value="1"> зараз</label>
+      <button type="submit" {{ 'disabled' if not mem or not creatives else '' }}>⇪ Опублікувати на групі</button>
+    </form>
+  </div>
+
+  <!-- Склад групи -->
+  <details class="membership">
+    <summary>Склад групи ({{ mem|length }}) — редагувати</summary>
+    <form method="post" action="/groups/{{ g.id }}/members">
+      <div class="checkgrid">
+        {% for a in accounts %}
+        <label class="chk"><input type="checkbox" name="account_ids" value="{{ a.id }}" {{ 'checked' if a.group_id==g.id else '' }}>
+          {{ a.username }} <span class="dim">· {{ a.platform }}{{ ' · API' if a.connection_mode=='api' else '' }}</span></label>
+        {% endfor %}
+      </div>
+      <button type="submit">Зберегти склад</button>
+    </form>
+  </details>
+
+  {% if mem %}
+  <div class="chips" style="margin-top:8px">
+    {% for a in mem %}<a class="chip" href="/accounts/{{ a.id }}">{{ a.username }}</a>{% endfor %}
+  </div>
+  {% else %}<p class="empty" style="margin-top:8px">У групі ще немає акаунтів — додай через «Склад групи».</p>{% endif %}
+</div>
+{% endfor %}
+{% else %}
+<p class="empty">Груп ще немає — створи першу кнопкою «+ Створити групу».</p>
+{% endif %}
+
+<style>
+.group-actions{display:flex;gap:14px;flex-wrap:wrap;margin:6px 0}
+.inline-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;padding:10px}
+.inline-form select{min-width:180px}
+.chk.sm{font-size:12px}
+.membership{margin-top:10px}
+.checkgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;margin:10px 0}
+</style>
+{% endblock %}

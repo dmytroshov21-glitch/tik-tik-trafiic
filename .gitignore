@@ -24,3 +24,10 @@ bin/
 # Сторонні папки в цій теці (не частина проєкту)
 ECC-src/
 agency-agents-src/
+
+# Docker-ферма: згенеровані дані й compose
+docker/data/
+docker/redroid-compose.yml
+
+# Згенерований QR
+qr-arbitrage.png

@@ -18,6 +18,8 @@
     <label>Статус<select name="status">{% for s in account_statuses %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
     <label>Прогрів<select name="warmup_stage">{% for w in warmup_stages %}<option value="{{ w }}">{{ w }}</option>{% endfor %}</select></label>
     <label>Ніша<input name="niche" placeholder="напр. геймінг"></label>
+    <label>Підключення<select name="connection_mode"><option value="device">Пристрій (емулятор)</option><option value="api">API (OAuth)</option></select></label>
+    <label>Пошта акаунта<input name="login_email" placeholder="email (пароль не зберігаємо)"></label>
     <label>Емулятор<select name="emulator_id"><option value="">—</option>{% for e in emulators %}<option value="{{ e.id }}">{{ e.name }}</option>{% endfor %}</select></label>
     <label>Проксі<select name="proxy_id"><option value="">—</option>{% for px in proxies %}<option value="{{ px.id }}">{{ px.host }}:{{ px.port or '' }}</option>{% endfor %}</select></label>
     <label>Офер<select name="offer_id"><option value="">—</option>{% for o in offers %}<option value="{{ o.id }}">{{ o.name }}</option>{% endfor %}</select></label>
@@ -38,7 +40,7 @@
         <div class="handle">{{ a.username }}</div>
         <div class="niche">{{ a.niche or 'без ніші' }}</div>
         <span class="badge s-{{ a.status }}">{{ a.status }}</span>
-        <div class="warm">прогрів: {{ a.warmup_stage }}</div>
+        <div class="warm">{{ 'API' if a.connection_mode=='api' else 'пристрій' }} · прогрів: {{ a.warmup_stage }}</div>
       </div>
       <div class="scr-foot">
         <span>{{ a.emulator.name if a.emulator else 'без емул.' }}</span>

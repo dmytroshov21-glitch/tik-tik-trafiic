@@ -18,10 +18,11 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from . import ai, content_engine, device, ios, models, runner
+from . import ai, content_engine, device, integrations, ios, models, runner
 from .database import Base, engine, get_db
 from .models import (
     ACCOUNT_STATUSES,
+    CONNECTION_MODES,
     CREATIVE_STATUSES,
     EMULATOR_TYPES,
     OFFER_VERTICALS,
@@ -34,6 +35,7 @@ from .models import (
     Creative,
     Emulator,
     Event,
+    Group,
     Machine,
     Metric,
     Offer,
@@ -65,6 +67,19 @@ def _ensure_schema():
         mcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(metrics)").fetchall()]
         if "retention" not in mcols:
             conn.exec_driver_sql("ALTER TABLE metrics ADD COLUMN retention FLOAT DEFAULT 0")
+        acols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(accounts)").fetchall()]
+        for col, ddl in (
+            ("connection_mode", "VARCHAR DEFAULT 'device'"),
+            ("login_email", "VARCHAR"),
+            ("api_access_token", "TEXT"),
+            ("api_refresh_token", "TEXT"),
+            ("api_expiry", "DATETIME"),
+            ("api_external_id", "VARCHAR"),
+            ("api_external_name", "VARCHAR"),
+            ("group_id", "INTEGER"),
+        ):
+            if col not in acols:
+                conn.exec_driver_sql(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
 
 
 try:
@@ -108,6 +123,7 @@ def render(request, name, db, **ctx):
     base = {
         "request": request,
         "platforms": PLATFORMS,
+        "connection_modes": CONNECTION_MODES,
         "account_statuses": ACCOUNT_STATUSES,
         "warmup_stages": WARMUP_STAGES,
         "emulator_types": EMULATOR_TYPES,
@@ -190,6 +206,8 @@ def accounts_add(
     status: str = Form("new"),
     warmup_stage: str = Form("none"),
     niche: str = Form(""),
+    connection_mode: str = Form("device"),
+    login_email: str = Form(""),
     emulator_id: str = Form(None),
     proxy_id: str = Form(None),
     offer_id: str = Form(None),
@@ -198,6 +216,8 @@ def accounts_add(
     acc = Account(
         platform=platform, username=username, status=status,
         warmup_stage=warmup_stage, niche=niche or None, note=note or None,
+        connection_mode=connection_mode if connection_mode in CONNECTION_MODES else "device",
+        login_email=login_email or None,
         emulator_id=_int(emulator_id), proxy_id=_int(proxy_id), offer_id=_int(offer_id),
     )
     db.add(acc)
@@ -234,9 +254,19 @@ def account_detail(acc_id: int, request: Request, db: Session = Depends(get_db))
     tasks = db.query(Task).filter(Task.account_id == acc_id).order_by(Task.id.desc()).all()
     contents = db.query(Creative).filter(Creative.source == f"upload:acc{acc_id}").order_by(Creative.id.desc()).all()
     events = db.query(Event).filter(Event.entity_type == "account", Event.entity_id == acc_id).order_by(Event.ts.desc()).limit(10).all()
+    cfg = _api_cfg(db)
+    prov = integrations.provider(acc.platform)
+    conn_ctx = {
+        "provider_configured": bool(prov and prov.configured(cfg)),
+        "oauth_platform": acc.platform in integrations.OAUTH_PLATFORMS,
+        "public_base_url": cfg.get("public_base_url", ""),
+        "connected": bool(acc.api_refresh_token or acc.api_access_token
+                          or (acc.platform == "instagram" and prov and prov.configured(cfg))),
+    }
     return render(
         request, "account_detail.html", db, active="accounts",
         acc=acc, posts=posts, tasks=tasks, contents=contents, events=events,
+        conn=conn_ctx,
     )
 
 
@@ -642,6 +672,97 @@ def set_setting(db, key, value):
         db.add(Setting(key=key, value=value))
 
 
+# Креденшли API-додатків (для провайдерів інтеграцій).
+_API_SETTING_KEYS = (
+    "youtube_client_id", "youtube_client_secret",
+    "tiktok_client_key", "tiktok_client_secret",
+    "instagram_user_id", "instagram_access_token",
+    "public_base_url",
+)
+
+
+def _api_cfg(db):
+    rows = db.query(Setting).filter(Setting.key.in_(_API_SETTING_KEYS)).all()
+    return {r.key: (r.value or "") for r in rows}
+
+
+def _redirect_base(request, db):
+    """Базовий URL для OAuth-callback (публічний домен або поточний адрес)."""
+    return (get_setting(db, "public_base_url", "").rstrip("/")
+            or str(request.base_url).rstrip("/"))
+
+
+# ---------------------- ПІДКЛЮЧЕННЯ АКАУНТА (режим + OAuth) ----------------------
+@app.post("/accounts/{acc_id}/connection")
+def account_connection(
+    acc_id: int, db: Session = Depends(get_db),
+    connection_mode: str = Form("device"),
+    login_email: str = Form(""),
+):
+    acc = db.get(Account, acc_id)
+    if acc:
+        acc.connection_mode = connection_mode if connection_mode in CONNECTION_MODES else "device"
+        acc.login_email = login_email or None
+        db.commit()
+    return RedirectResponse(f"/accounts/{acc_id}#connection", status_code=303)
+
+
+@app.post("/accounts/{acc_id}/disconnect")
+def account_disconnect(acc_id: int, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    if acc:
+        acc.api_access_token = None
+        acc.api_refresh_token = None
+        acc.api_expiry = None
+        acc.api_external_id = None
+        acc.api_external_name = None
+        db.add(Event(entity_type="account", entity_id=acc_id, level="info",
+                     message=f"Від'єднано API для {acc.username}"))
+        db.commit()
+    return RedirectResponse(f"/accounts/{acc_id}#connection", status_code=303)
+
+
+@app.get("/accounts/{acc_id}/oauth/{platform}/start")
+def oauth_start(acc_id: int, platform: str, request: Request, db: Session = Depends(get_db)):
+    acc = db.get(Account, acc_id)
+    prov = integrations.provider(platform)
+    if not acc or not prov or platform not in integrations.OAUTH_PLATFORMS:
+        return RedirectResponse(f"/accounts/{acc_id}#connection", status_code=303)
+    cfg = _api_cfg(db)
+    if not prov.configured(cfg):
+        return RedirectResponse(f"/accounts/{acc_id}#connection", status_code=303)
+    redirect_uri = f"{_redirect_base(request, db)}/oauth/{platform}/callback"
+    url = prov.auth_url(cfg, redirect_uri, state=str(acc_id))
+    return RedirectResponse(url, status_code=303)
+
+
+@app.get("/oauth/{platform}/callback")
+def oauth_callback(platform: str, request: Request, db: Session = Depends(get_db),
+                   code: str = "", state: str = "", error: str = ""):
+    acc_id = _int(state)
+    acc = db.get(Account, acc_id) if acc_id else None
+    prov = integrations.provider(platform)
+    if acc and prov and code and not error:
+        cfg = _api_cfg(db)
+        redirect_uri = f"{_redirect_base(request, db)}/oauth/{platform}/callback"
+        try:
+            tok = prov.exchange_code(cfg, code, redirect_uri)
+            if tok.get("access_token"):
+                acc.api_access_token = tok.get("access_token")
+            if tok.get("refresh_token"):
+                acc.api_refresh_token = tok.get("refresh_token")
+            acc.connection_mode = "api"
+            db.add(Event(entity_type="account", entity_id=acc.id, level="info",
+                         message=f"Під'єднано {platform} через OAuth для {acc.username}"))
+            db.commit()
+        except Exception as e:
+            db.add(Event(entity_type="account", entity_id=acc.id, level="error",
+                         message=f"OAuth {platform} не вдався: {e}"))
+            db.commit()
+    return RedirectResponse(f"/accounts/{acc_id}#connection" if acc_id else "/accounts",
+                            status_code=303)
+
+
 @app.get("/settings")
 def settings_page(request: Request, db: Session = Depends(get_db)):
     s = {
@@ -650,11 +771,20 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
         "default_platform": get_setting(db, "default_platform", "tiktok"),
         "default_niche": get_setting(db, "default_niche", ""),
         "daily_limit": get_setting(db, "daily_limit", "3"),
+        "public_base_url": get_setting(db, "public_base_url", ""),
+        "youtube_client_id": get_setting(db, "youtube_client_id", ""),
+        "youtube_client_secret": get_setting(db, "youtube_client_secret", ""),
+        "tiktok_client_key": get_setting(db, "tiktok_client_key", ""),
+        "tiktok_client_secret": get_setting(db, "tiktok_client_secret", ""),
+        "instagram_user_id": get_setting(db, "instagram_user_id", ""),
+        "instagram_access_token": get_setting(db, "instagram_access_token", ""),
     }
+    cfg = _api_cfg(db)
+    prov_status = {p: integrations.provider(p).configured(cfg) for p in PLATFORMS}
     return render(request, "settings.html", db, active="settings", s=s,
                   adb=device.adb_available(), adb_path=device.ADB,
                   ios_ok=ios.adb_available(), upload_dir=UPLOAD_DIR,
-                  db_url=str(engine.url))
+                  db_url=str(engine.url), prov_status=prov_status)
 
 
 @app.post("/settings")
@@ -665,14 +795,31 @@ def settings_save(
     default_platform: str = Form("tiktok"),
     default_niche: str = Form(""),
     daily_limit: str = Form("3"),
+    public_base_url: str = Form(""),
+    youtube_client_id: str = Form(""),
+    youtube_client_secret: str = Form(""),
+    tiktok_client_key: str = Form(""),
+    tiktok_client_secret: str = Form(""),
+    instagram_user_id: str = Form(""),
+    instagram_access_token: str = Form(""),
 ):
-    # Порожнє поле ключа = не змінювати (щоб не стирати збережений)
+    # Порожнє поле секрету = не змінювати (щоб не стирати збережений)
     if anthropic_api_key.strip():
         set_setting(db, "anthropic_api_key", anthropic_api_key.strip())
     set_setting(db, "ai_model", ai_model or ai.DEFAULT_MODEL)
     set_setting(db, "default_platform", default_platform)
     set_setting(db, "default_niche", default_niche)
     set_setting(db, "daily_limit", daily_limit)
+    set_setting(db, "public_base_url", public_base_url.strip())
+    set_setting(db, "youtube_client_id", youtube_client_id.strip())
+    if youtube_client_secret.strip():
+        set_setting(db, "youtube_client_secret", youtube_client_secret.strip())
+    set_setting(db, "tiktok_client_key", tiktok_client_key.strip())
+    if tiktok_client_secret.strip():
+        set_setting(db, "tiktok_client_secret", tiktok_client_secret.strip())
+    set_setting(db, "instagram_user_id", instagram_user_id.strip())
+    if instagram_access_token.strip():
+        set_setting(db, "instagram_access_token", instagram_access_token.strip())
     db.commit()
     return RedirectResponse("/settings", status_code=303)
 
@@ -1103,3 +1250,185 @@ def tracking_page(request: Request, db: Session = Depends(get_db)):
                   snapshots=db.query(func.count(Metric.id)).scalar() or 0,
                   totals={"views": int(totals[0]), "clicks": int(totals[1]),
                           "leads": int(totals[2]), "revenue": round(float(totals[3]), 2)})
+
+
+# ---------------------- DOCKER-ФЕРМА (redroid) ----------------------
+DOCKER_DIR = os.path.join(PROJECT_ROOT, "docker")
+
+
+def _compose_text(count, base_port=5555):
+    """Згенерувати docker-compose для N Android-емуляторів (redroid)."""
+    head = (
+        "# Згенеровано автоматично. Запуск:  docker compose -f redroid-compose.yml up -d\n"
+        "# Потрібне ядро з binder/ashmem (Linux-хост або VM). Деталі — docker/README.md\n"
+        "services:\n"
+    )
+    svc = []
+    conns = []
+    for i in range(count):
+        port = base_port + i
+        svc.append(
+            f"  redroid-{i}:\n"
+            f"    image: redroid/redroid:13.0.0-latest\n"
+            f"    container_name: redroid-{i}\n"
+            f"    privileged: true\n"
+            f"    ports:\n"
+            f"      - \"{port}:5555\"\n"
+            f"    volumes:\n"
+            f"      - ./data/redroid-{i}:/data\n"
+            f"    command:\n"
+            f"      - androidboot.redroid_width=720\n"
+            f"      - androidboot.redroid_height=1280\n"
+            f"      - androidboot.redroid_dpi=320\n"
+        )
+        conns.append(f"adb connect 127.0.0.1:{port}")
+    return head + "\n".join(svc), conns
+
+
+@app.get("/farm")
+def farm_page(request: Request, db: Session = Depends(get_db), count: int = 5):
+    count = max(1, min(count, 50))
+    compose, conns = _compose_text(count)
+    return render(request, "farm.html", db, active="farm",
+                  count=count, compose=compose, conns=conns,
+                  emulators=db.query(Emulator).order_by(Emulator.id.desc()).all())
+
+
+@app.post("/farm/generate")
+def farm_generate(request: Request, db: Session = Depends(get_db),
+                  count: str = Form("5"), create_emulators: str = Form("0")):
+    n = max(1, min(_int(count) or 5, 50))
+    compose, conns = _compose_text(n)
+    os.makedirs(os.path.join(DOCKER_DIR, "data"), exist_ok=True)
+    path = os.path.join(DOCKER_DIR, "redroid-compose.yml")
+    with open(path, "w") as f:
+        f.write(compose)
+    made = 0
+    if create_emulators == "1":
+        for i in range(n):
+            serial = f"127.0.0.1:{5555 + i}"
+            exists = db.query(Emulator).filter(Emulator.adb_serial == serial).first()
+            if not exists:
+                db.add(Emulator(name=f"redroid-{i}", os="android", type="redroid",
+                                adb_serial=serial, status="offline"))
+                made += 1
+    db.add(Event(entity_type="system", level="info",
+                 message=f"Згенеровано ферму redroid на {n} пристроїв"
+                         + (f", створено {made} емуляторів" if made else "")))
+    db.commit()
+    return RedirectResponse(f"/farm?count={n}", status_code=303)
+
+
+@app.post("/emulators/scan")
+def emulators_scan(request: Request, db: Session = Depends(get_db)):
+    """Авто-детект підключених пристроїв (adb/iOS) і додавання нових одним кліком."""
+    found = []
+    for be, ostype in ((device, "android"), (ios, "ios")):
+        try:
+            if be.adb_available():
+                for serial in be.list_devices():
+                    found.append((serial, ostype, be))
+        except Exception:
+            pass
+    added = 0
+    for serial, ostype, be in found:
+        if db.query(Emulator).filter(Emulator.adb_serial == serial).first():
+            continue
+        model = None
+        try:
+            model = be.device_model(serial)
+        except Exception:
+            pass
+        db.add(Emulator(name=model or serial, os=ostype,
+                        type="redroid" if ":" in serial else ("Real iPhone" if ostype == "ios" else "Android"),
+                        adb_serial=serial, status="online"))
+        added += 1
+    db.add(Event(entity_type="system", level="info",
+                 message=f"Сканування пристроїв: знайдено {len(found)}, додано {added}"))
+    db.commit()
+    return RedirectResponse(request.headers.get("referer", "/emulators"), status_code=303)
+
+
+# ---------------------- ГРУПИ АКАУНТІВ (пакетні дії) ----------------------
+@app.get("/groups")
+def groups_page(request: Request, db: Session = Depends(get_db)):
+    groups = db.query(Group).order_by(Group.id.desc()).all()
+    members = {}
+    for g in groups:
+        members[g.id] = db.query(Account).filter(Account.group_id == g.id).all()
+    return render(request, "groups.html", db, active="groups",
+                  groups=groups, members=members,
+                  accounts=db.query(Account).order_by(Account.id.desc()).all(),
+                  scenarios=db.query(Scenario).order_by(Scenario.id.desc()).all(),
+                  creatives=db.query(Creative).filter(Creative.status == "ready").order_by(Creative.id.desc()).all())
+
+
+@app.post("/groups/add")
+def groups_add(db: Session = Depends(get_db), name: str = Form(...), note: str = Form("")):
+    db.add(Group(name=name, note=note or None))
+    db.commit()
+    return RedirectResponse("/groups", status_code=303)
+
+
+@app.post("/groups/{gid}/delete")
+def groups_delete(gid: int, db: Session = Depends(get_db)):
+    g = db.get(Group, gid)
+    if g:
+        for a in db.query(Account).filter(Account.group_id == gid).all():
+            a.group_id = None
+        db.delete(g)
+        db.commit()
+    return RedirectResponse("/groups", status_code=303)
+
+
+@app.post("/groups/{gid}/members")
+def groups_members(gid: int, db: Session = Depends(get_db),
+                   account_ids: List[str] = Form([])):
+    g = db.get(Group, gid)
+    if not g:
+        return RedirectResponse("/groups", status_code=303)
+    chosen = {_int(x) for x in account_ids if _int(x)}
+    for a in db.query(Account).all():
+        if a.id in chosen:
+            a.group_id = gid
+        elif a.group_id == gid:
+            a.group_id = None
+    db.commit()
+    return RedirectResponse("/groups", status_code=303)
+
+
+@app.post("/groups/{gid}/run")
+def group_run(gid: int, request: Request, db: Session = Depends(get_db),
+              action: str = Form("post"), scenario_id: str = Form(None),
+              creative_id: str = Form(None), run_now: str = Form("0")):
+    g = db.get(Group, gid)
+    if not g:
+        return RedirectResponse("/groups", status_code=303)
+    accts = db.query(Account).filter(Account.group_id == gid).all()
+    created = []
+    if action == "scenario":
+        sc = db.get(Scenario, _int(scenario_id)) if _int(scenario_id) else None
+        if sc:
+            for a in accts:
+                t = Task(account_id=a.id, scenario_id=sc.id, type=sc.type or "post",
+                         payload=sc.steps, status="queued")
+                db.add(t)
+                db.flush()
+                created.append(t.id)
+    else:
+        cid = _int(creative_id)
+        for a in accts:
+            t = Task(account_id=a.id, type="post",
+                     payload=json.dumps({"creative_id": cid}), status="queued")
+            db.add(t)
+            db.flush()
+            created.append(t.id)
+    db.add(Event(entity_type="system", level="info",
+                 message=f"Пакетний запуск на групі «{g.name}»: {len(created)} задач"))
+    db.commit()
+    if run_now == "1":
+        for tid in created:
+            t = db.get(Task, tid)
+            if t:
+                runner.execute_task(db, t)
+    return RedirectResponse(request.headers.get("referer", "/groups"), status_code=303)

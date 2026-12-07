@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Docker-ферма{% endblock %}
+{% block content %}
+<h1>Docker-ферма <span class="count">redroid</span></h1>
+<p class="sub">Багато Android-емуляторів у Docker — керована альтернатива BlueStacks. Кожен пристрій = окремий контейнер зі своїм ADB-портом (і своїм проксі). Вхід у кожен акаунт — вручну один раз, далі ферма працює сама.</p>
+
+<div class="panel">
+  <h2>1. Згенерувати конфіг</h2>
+  <form method="post" action="/farm/generate" class="form">
+    <label>Скільки пристроїв<input type="number" name="count" min="1" max="50" value="{{ count }}"></label>
+    <label class="chk"><input type="checkbox" name="create_emulators" value="1" checked> одразу створити записи емуляторів (127.0.0.1:5555…)</label>
+    <button type="submit">Згенерувати docker-compose</button>
+  </form>
+  <p class="hint">Файл збережеться як <code>docker/redroid-compose.yml</code> у теці проєкту.</p>
+</div>
+
+<div class="panel">
+  <h2>2. Запуск</h2>
+  <ol>
+    <li>redroid потребує Linux-ядра з модулями <code>binder</code>/<code>ashmem</code> (Linux-хост або VM; на macOS — через віртуалку чи віддалений сервер).</li>
+    <li>Підніми ферму: <code>cd docker && docker compose -f redroid-compose.yml up -d</code></li>
+    <li>Під'єднай ADB до кожного пристрою (або постав галочку вище, щоб створити записи автоматично):</li>
+  </ol>
+  <div class="setup-help"><code id="conns">{{ conns|join('\n') }}</code> <button class="mini" onclick="copyText('conns',this)">копіювати</button></div>
+  <p class="hint">Потім на сторінці <a href="/emulators">Пристрої</a> перевір підключення, а в акаунті (вкладка «Підключення» → режим «Пристрій») — залогінься вручну на живому екрані.</p>
+</div>
+
+<div class="panel">
+  <h2>docker-compose.yml</h2>
+  <pre id="compose" style="background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;padding:14px;overflow:auto;font-size:12px;line-height:1.5;max-height:320px">{{ compose }}</pre>
+  <button class="mini" onclick="copyText('compose',this)">копіювати</button>
+</div>
+
+<div class="phead" style="margin:18px 0 8px">
+  <h2 style="margin:0">Емулятори ферми <span class="count">{{ emulators|length }}</span></h2>
+  <form method="post" action="/emulators/scan"><button class="btn">⟳ Сканувати підключені пристрої</button></form>
+</div>
+{% if emulators %}
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Назва</th><th>ОС</th><th>Тип</th><th>Серіал</th><th>Статус</th><th></th></tr></thead>
+  <tbody>
+  {% for e in emulators %}
+  <tr>
+    <td class="dim">{{ e.id }}</td><td>{{ e.name }}</td><td>{{ e.os }}</td><td>{{ e.type }}</td>
+    <td class="dim">{{ e.adb_serial or '—' }}</td>
+    <td><span class="badge dot {{ 'e-online' if e.status in ('online','running') else 'e-offline' }}">{{ e.status }}</span></td>
+    <td><form method="post" action="/emulators/{{ e.id }}/check"><button class="mini">перевірити</button></form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Емуляторів ще немає — згенеруй конфіг із галочкою «створити записи».</p>{% endif %}
+
+<script>
+function copyText(id, btn){
+  const t=document.getElementById(id).textContent;
+  if(navigator.clipboard) navigator.clipboard.writeText(t);
+  const o=btn.textContent; btn.textContent='✓';
+  setTimeout(()=>{ btn.textContent=o; }, 1200);
+}
+</script>
+{% endblock %}
