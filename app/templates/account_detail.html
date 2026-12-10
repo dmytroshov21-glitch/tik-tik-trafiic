@@ -44,6 +44,15 @@
         <button type="submit">Завантажити</button>
       </form>
 
+      {% if ready_creatives %}
+      <form method="post" action="/accounts/{{ acc.id }}/post_now" class="inline-form" style="margin:10px 0">
+        <select name="creative_id" required>
+          {% for c in ready_creatives %}<option value="{{ c.id }}">{{ c.title }}</option>{% endfor %}
+        </select>
+        <button type="submit">⇪ Опублікувати зараз ({{ 'API' if acc.connection_mode=='api' else 'пристрій' }})</button>
+      </form>
+      {% endif %}
+
       <h2>Черга на публікацію</h2>
       {% set queue = tasks|selectattr('status','equalto','queued')|list %}
       {% if queue %}
@@ -190,6 +199,22 @@
 
     <!-- ІНФО -->
     <div class="tabpanel" id="info">
+      <div class="panel">
+        <div class="phead" style="margin-bottom:4px">
+          <h2 style="margin:0">Legit-готовність: <span class="legit-{{ legit.grade }}">{{ legit.score }}%</span></h2>
+          <form method="post" action="/assistant/skill">
+            <input type="hidden" name="skill" value="account_audit">
+            <input type="hidden" name="account_id" value="{{ acc.id }}">
+            <button class="mini">AI-аудит →</button>
+          </form>
+        </div>
+        <div class="legit-bar"><i class="legit-fill-{{ legit.grade }}" style="width:{{ legit.score }}%"></i></div>
+        {% for i in legit['items'] %}
+        <div class="legit-check"><span class="{{ 'ok' if i.ok else 'no' }}">{{ '✓' if i.ok else '✗' }}</span>
+          <span>{{ i.label }}</span>{% if not i.ok %}<span class="dim">— {{ i.hint }}</span>{% endif %}</div>
+        {% endfor %}
+      </div>
+
       <table class="kv">
         <tr><td>Платформа</td><td>{{ acc.platform }}</td></tr>
         <tr><td>Підключення</td><td>{{ 'API (OAuth)' if acc.connection_mode=='api' else 'Пристрій (емулятор)' }}</td></tr>
@@ -204,9 +229,31 @@
         <tr><td>Ост. пост</td><td class="dim">{{ acc.last_post_at.strftime('%d.%m.%Y %H:%M') if acc.last_post_at else '—' }}</td></tr>
         <tr><td>Нотатка</td><td>{{ acc.note or '—' }}</td></tr>
       </table>
+
+      <details class="addform" open>
+        <summary>Редагувати акаунт</summary>
+        <form method="post" action="/accounts/{{ acc.id }}/edit" class="form">
+          <label>Платформа<select name="platform">{% for p in platforms %}<option {{ 'selected' if p==acc.platform else '' }}>{{ p }}</option>{% endfor %}</select></label>
+          <label>Юзернейм<input name="username" required value="{{ acc.username }}"></label>
+          <label>Статус<select name="status">{% for s in account_statuses %}<option {{ 'selected' if s==acc.status else '' }}>{{ s }}</option>{% endfor %}</select></label>
+          <label>Прогрів<select name="warmup_stage">{% for w in warmup_stages %}<option {{ 'selected' if w==acc.warmup_stage else '' }}>{{ w }}</option>{% endfor %}</select></label>
+          <label>Ніша<input name="niche" value="{{ acc.niche or '' }}"></label>
+          <label>Емулятор<select name="emulator_id"><option value="">—</option>{% for e in emulators %}<option value="{{ e.id }}" {{ 'selected' if acc.emulator_id==e.id else '' }}>{{ e.name }}</option>{% endfor %}</select></label>
+          <label>Проксі<select name="proxy_id"><option value="">—</option>{% for px in proxies %}<option value="{{ px.id }}" {{ 'selected' if acc.proxy_id==px.id else '' }}>{{ px.host }}:{{ px.port or '' }}</option>{% endfor %}</select></label>
+          <label>Офер<select name="offer_id"><option value="">—</option>{% for o in offers %}<option value="{{ o.id }}" {{ 'selected' if acc.offer_id==o.id else '' }}>{{ o.name }}</option>{% endfor %}</select></label>
+          <label>Група<select name="group_id"><option value="">—</option>{% for g in groups %}<option value="{{ g.id }}" {{ 'selected' if acc.group_id==g.id else '' }}>{{ g.name }}</option>{% endfor %}</select></label>
+          <label class="wide">Нотатка<input name="note" value="{{ acc.note or '' }}"></label>
+          <button type="submit">Зберегти зміни</button>
+        </form>
+      </details>
     </div>
   </div>
 </div>
+
+<style>
+.inline-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap;background:var(--panel-2);border:1px solid var(--line-2);border-radius:12px;padding:10px}
+.inline-form select{min-width:200px}
+</style>
 
 <script>
 const _tabs = document.querySelectorAll('.tab');

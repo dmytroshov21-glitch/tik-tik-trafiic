@@ -287,3 +287,16 @@ table.kv td{border:none;padding:7px 0}
 .sdel{position:absolute;top:3px;right:3px}
 .sdel .del{width:17px;height:17px;font-size:11px}
 @media(max-width:820px){.day{min-height:74px}.cal,.cal-head{gap:4px}}
+
+/* Legit-оцінка акаунта */
+.legit-legit{color:#34d399;font-weight:600}
+.legit-almost{color:#fbbf24;font-weight:600}
+.legit-weak{color:#f87171;font-weight:600}
+.legit-bar{height:8px;border-radius:6px;background:var(--line-2);overflow:hidden;margin:6px 0}
+.legit-bar>i{display:block;height:100%;border-radius:6px}
+.legit-fill-legit{background:#34d399}
+.legit-fill-almost{background:#fbbf24}
+.legit-fill-weak{background:#f87171}
+.legit-check{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px}
+.legit-check .ok{color:#34d399}
+.legit-check .no{color:#f87171}

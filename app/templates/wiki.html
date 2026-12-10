@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Wiki{% endblock %}
+{% block content %}
+<h1>Wiki — база знань <span class="count">{{ total }}</span></h1>
+<p class="sub">Корпус для RAG: асистент відповідає, спираючись на ці статті. Додавай best-practices, інструкції, свої напрацювання.</p>
+
+<form method="get" action="/wiki" class="inline-form" style="margin-bottom:12px">
+  <input name="q" value="{{ q }}" placeholder="пошук по базі знань…" style="min-width:260px">
+  <button type="submit">Шукати</button>
+  {% if q %}<a class="chip" href="/wiki">× скинути</a>{% endif %}
+</form>
+
+<details class="addform">
+  <summary>+ Додати статтю</summary>
+  <form method="post" action="/wiki/add" class="form">
+    <label class="wide">Заголовок<input name="title" required></label>
+    <label class="wide">Теги (через кому)<input name="tags" placeholder="контент, хуки, постинг"></label>
+    <label class="wide">Текст<textarea name="content" rows="6"></textarea></label>
+    <button type="submit">Зберегти</button>
+  </form>
+</details>
+
+{% if articles %}
+{% for a in articles %}
+<div class="panel">
+  <div class="phead" style="margin-bottom:6px">
+    <div><h2 style="margin:0">{{ a.title }}</h2>
+      {% if a.tags %}<div class="chips" style="margin-top:4px">{% for t in a.tags.split(',') %}<span class="chip">{{ t.strip() }}</span>{% endfor %}</div>{% endif %}
+    </div>
+    <form method="post" action="/wiki/{{ a.id }}/delete" onsubmit="return confirm('Видалити статтю?')"><button class="del">×</button></form>
+  </div>
+  <p style="white-space:pre-wrap;color:var(--dim)">{{ a.content }}</p>
+  <details class="membership">
+    <summary>Редагувати</summary>
+    <form method="post" action="/wiki/{{ a.id }}/edit" class="form">
+      <label class="wide">Заголовок<input name="title" value="{{ a.title }}" required></label>
+      <label class="wide">Теги<input name="tags" value="{{ a.tags or '' }}"></label>
+      <label class="wide">Текст<textarea name="content" rows="6">{{ a.content or '' }}</textarea></label>
+      <button type="submit">Зберегти зміни</button>
+    </form>
+  </details>
+</div>
+{% endfor %}
+{% else %}
+<p class="empty">{{ 'Нічого не знайдено.' if q else 'База знань порожня — додай першу статтю.' }}</p>
+{% endif %}
+
+<style>
+.inline-form{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+</style>
+{% endblock %}

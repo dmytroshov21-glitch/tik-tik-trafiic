@@ -20,6 +20,21 @@
     <label>Ніша за замовч.<input name="default_niche" value="{{ s.default_niche }}"></label>
     <label>Постів/день на акаунт<input name="daily_limit" type="number" value="{{ s.daily_limit }}"></label>
 
+    <h3 class="wide" style="margin:6px 0 0">Нейромережа (LLM-провайдер)</h3>
+    <div class="wide tool-status">
+      <div class="ts-item"><span class="badge dot {{ 'e-online' if s.anthropic_api_key else 'e-offline' }}">Anthropic {{ 'ключ є' if s.anthropic_api_key else 'без ключа' }}</span></div>
+      <div class="ts-item"><span class="badge dot {{ 'e-online' if ollama.ok else 'e-offline' }}">Ollama {{ 'працює' if ollama.ok else 'не запущена' }}</span><span class="dim">{{ (ollama.models|join(', ')) if ollama.ok else 'локальна нейромережа' }}</span></div>
+    </div>
+    <label>Провайдер
+      <select name="llm_provider">
+        <option value="anthropic" {{ 'selected' if s.llm_provider=='anthropic' else '' }}>Anthropic API (хмара)</option>
+        <option value="ollama" {{ 'selected' if s.llm_provider=='ollama' else '' }}>Ollama (локальна, безкоштовна)</option>
+      </select>
+    </label>
+    <label>Ollama модель<input name="ollama_model" value="{{ s.ollama_model }}" placeholder="llama3.1 / qwen2.5 / mistral"></label>
+    <label>Ollama URL<input name="ollama_base_url" value="{{ s.ollama_base_url }}" placeholder="http://localhost:11434"></label>
+    <p class="wide hint">Локальна нейромережа: встанови <code>ollama</code> (ollama.com), запусти <code>ollama serve</code> і завантаж модель, напр. <code>ollama pull llama3.1</code>. Тоді асистент, скіли й фонові задачі працюють офлайн, без платного API.</p>
+
     <label class="wide">Публічний базовий URL <span class="dim">(для OAuth-callback і постингу TikTok/IG; напр. адреса cloudflared)</span>
       <input name="public_base_url" value="{{ s.public_base_url }}" placeholder="https://xxxx.trycloudflare.com"></label>
 

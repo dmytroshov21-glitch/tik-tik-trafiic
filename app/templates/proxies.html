@@ -1,30 +1,69 @@
 {% extends "base.html" %}
 {% block title %}Проксі{% endblock %}
 {% block content %}
-<h1>Проксі <span class="count">{{ proxies|length }}</span></h1>
+<div class="phead" style="margin-bottom:10px">
+  <div><h1 style="margin:0">Проксі <span class="count">{{ proxies|length }}</span></h1>
+    <p class="sub" style="margin:2px 0 0">Менеджер проксі: прив'язка до акаунтів, перевірка підключення, авто-призначення.</p></div>
+  <div class="group-actions" style="margin:0">
+    <form method="post" action="/proxies/check_all"><button class="btn">⟳ Перевірити всі</button></form>
+    <form method="post" action="/proxies/assign_free"><button class="btn" {{ 'disabled' if not no_proxy or not free_ok else '' }}>⇄ Призначити вільні ({{ no_proxy|length }} без проксі)</button></form>
+  </div>
+</div>
 
-<details class="addform" open>
+{% if no_proxy %}
+<div class="setup-help" style="margin-bottom:12px">Акаунтів без проксі: <b>{{ no_proxy|length }}</b> ({{ no_proxy|map(attribute='username')|join(', ') }}). Признач кожному проксі нижче або кнопкою «Призначити вільні».</div>
+{% endif %}
+
+<details class="addform">
   <summary>+ Додати проксі</summary>
   <form method="post" action="/proxies/add" class="form">
     <label>Тип<select name="type">{% for t in proxy_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+    <label>Схема<select name="scheme"><option>http</option><option>https</option><option>socks5</option></select></label>
     <label>Хост<input name="host" required placeholder="1.2.3.4"></label>
     <label>Порт<input name="port" type="number" placeholder="8080"></label>
+    <label>Логін<input name="username" placeholder="опційно"></label>
+    <label>Пароль<input name="password" type="password" placeholder="опційно"></label>
     <label>Гео<input name="geo" placeholder="UA / US"></label>
     <button type="submit">Додати</button>
   </form>
 </details>
 
 {% if proxies %}
-<table>
-  <tr><th>#</th><th>Тип</th><th>Хост</th><th>Порт</th><th>Гео</th><th>Статус</th><th>Здоров'я</th><th></th></tr>
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Проксі</th><th>Тип</th><th>Гео</th><th>Акаунт</th><th>Здоров'я</th><th>Затримка</th><th>Перевірено</th><th></th></tr></thead>
+  <tbody>
   {% for px in proxies %}
+  {% set used = assigned.get(px.id, []) %}
   <tr>
-    <td class="dim">{{ px.id }}</td><td>{{ px.type }}</td><td><b>{{ px.host }}</b></td>
-    <td>{{ px.port or '—' }}</td><td>{{ px.geo or '—' }}</td>
-    <td>{{ px.status }}</td><td><span class="badge h-{{ px.health }}">{{ px.health }}</span></td>
-    <td><form method="post" action="/proxies/{{ px.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form></td>
+    <td class="dim">{{ px.id }}</td>
+    <td><b>{{ px.host }}:{{ px.port or '—' }}</b> <span class="dim">{{ px.scheme }}{{ ' · auth' if px.username else '' }}</span></td>
+    <td>{{ px.type }}</td><td>{{ px.geo or '—' }}</td>
+    <td>
+      {% if used %}
+        {% for a in used %}<a class="chip" href="/accounts/{{ a.id }}">{{ a.username }}</a>{% endfor %}
+        <form method="post" action="/proxies/{{ px.id }}/unassign" style="display:inline"><button class="mini">×</button></form>
+      {% else %}
+        <form method="post" action="/proxies/{{ px.id }}/assign" class="inline-form" style="padding:0;background:none;border:none">
+          <select name="account_id" required style="min-width:150px"><option value="">— акаунт —</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }}</option>{% endfor %}</select>
+          <button class="mini">прив'язати</button>
+        </form>
+      {% endif %}
+    </td>
+    <td><span class="badge h-{{ px.health }}">{{ px.health }}</span></td>
+    <td class="dim">{{ (px.latency_ms ~ ' ms') if px.latency_ms else '—' }}</td>
+    <td class="dim">{{ px.last_check_at.strftime('%d.%m %H:%M') if px.last_check_at else '—' }}</td>
+    <td style="white-space:nowrap">
+      <form method="post" action="/proxies/{{ px.id }}/check" style="display:inline"><button class="mini">пінг</button></form>
+      <form method="post" action="/proxies/{{ px.id }}/delete" style="display:inline" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form>
+    </td>
   </tr>
   {% endfor %}
-</table>
-{% else %}<p class="empty">Проксі ще немає.</p>{% endif %}
+  </tbody>
+</table></div>
+{% else %}<p class="empty">Проксі ще немає — додай перший.</p>{% endif %}
+
+<style>
+.group-actions{display:flex;gap:10px;flex-wrap:wrap}
+.inline-form{display:flex;gap:6px;align-items:center}
+</style>
 {% endblock %}

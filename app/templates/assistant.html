@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}AI-асистент{% endblock %}
+{% block content %}
+<h1>AI-асистент <span class="count">LLM + RAG</span></h1>
+<p class="sub">Нейромережа: <b>{{ provider_label }}</b> · база знань Wiki ({{ wiki_count }} статей) + живі дані платформи. Паролі/обхід банів — поза межами.</p>
+
+{% if not has_key %}
+<div class="setup-help" style="margin-bottom:12px"><b>Увімкни нейромережу</b> у <a href="/settings">Налаштуваннях</a>: або Anthropic API-ключ, або локальна Ollama. Пошук по Wiki (RAG) працює й без неї — нижче видно знайдені джерела.</div>
+{% endif %}
+
+<div class="panel">
+  <h2>Запитати</h2>
+  <form method="post" action="/assistant/ask" class="form">
+    <label class="wide">Питання<input name="question" required placeholder="напр. як підняти утримання на Shorts?"></label>
+    <button type="submit">Запитати</button>
+  </form>
+</div>
+
+<div class="panel">
+  <h2>Skills — готові дії</h2>
+  <form method="post" action="/assistant/skill" class="form">
+    <label>Скіл
+      <select name="skill">
+        {% for key, sk in skills.items() %}<option value="{{ key }}">{{ sk.title }} — {{ sk.desc }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Акаунт (для скілів рівня акаунта)
+      <select name="account_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }} ({{ a.platform }})</option>{% endfor %}</select>
+    </label>
+    <label>Ніша (опційно)<input name="niche" placeholder="напр. геймінг"></label>
+    <button type="submit">Запустити скіл</button>
+  </form>
+</div>
+
+{% if used %}
+<div class="panel">
+  <h2>Результат</h2>
+  <p class="dim">{{ used }}</p>
+  {% if error %}
+    <div class="setup-help">{{ 'Додай API-ключ у Налаштуваннях.' if error=='no_key' else ('Помилка: ' ~ error) }}</div>
+  {% elif answer %}
+    <div style="white-space:pre-wrap;line-height:1.6">{{ answer }}</div>
+  {% endif %}
+  {% if sources %}
+  <h3>Джерела (RAG)</h3>
+  <div class="chips">
+    {% for s in sources %}<a class="chip" href="/wiki">[{{ s.n }}] {{ s.title }} <span class="dim">· {{ s.score }}</span></a>{% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

@@ -40,7 +40,8 @@
         <div class="handle">{{ a.username }}</div>
         <div class="niche">{{ a.niche or 'без ніші' }}</div>
         <span class="badge s-{{ a.status }}">{{ a.status }}</span>
-        <div class="warm">{{ 'API' if a.connection_mode=='api' else 'пристрій' }} · прогрів: {{ a.warmup_stage }}</div>
+        {% set lg = legit_map[a.id] %}
+        <div class="warm">{{ 'API' if a.connection_mode=='api' else 'пристрій' }} · <span class="legit-{{ lg.grade }}">legit {{ lg.score }}%</span></div>
       </div>
       <div class="scr-foot">
         <span>{{ a.emulator.name if a.emulator else 'без емул.' }}</span>

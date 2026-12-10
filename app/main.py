@@ -18,7 +18,19 @@ from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from . import ai, content_engine, device, integrations, ios, models, runner
+from . import (
+    ai,
+    content_engine,
+    device,
+    integrations,
+    ios,
+    legit,
+    models,
+    proxy_check,
+    rag,
+    runner,
+    skills,
+)
 from .database import Base, engine, get_db
 from .models import (
     ACCOUNT_STATUSES,
@@ -44,6 +56,7 @@ from .models import (
     Scenario,
     Setting,
     Task,
+    WikiArticle,
 )
 
 Base.metadata.create_all(bind=engine)
@@ -80,12 +93,61 @@ def _ensure_schema():
         ):
             if col not in acols:
                 conn.exec_driver_sql(f"ALTER TABLE accounts ADD COLUMN {col} {ddl}")
+        pxcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(proxies)").fetchall()]
+        for col, ddl in (
+            ("scheme", "VARCHAR DEFAULT 'http'"),
+            ("username", "VARCHAR"),
+            ("password", "VARCHAR"),
+            ("latency_ms", "INTEGER"),
+            ("last_check_at", "DATETIME"),
+        ):
+            if col not in pxcols:
+                conn.exec_driver_sql(f"ALTER TABLE proxies ADD COLUMN {col} {ddl}")
 
 
 try:
     _ensure_schema()
 except Exception:
     pass
+
+
+_SEED_WIKI = [
+    ("Legit-готовність акаунта", "акаунт,налаштування,legit,проксі,прогрів",
+     "Якісний акаунт готовий до роботи, коли: призначено проксі; налаштовано підключення "
+     "(пристрій або API-OAuth); заповнено профіль; є ніша; опубліковано кілька реальних постів; "
+     "статус активний (не banned/checkpoint). Legit-оцінка в застосунку показує, чого бракує. "
+     "Це про реальну якість налаштування, а не про обман платформи."),
+    ("Хуки перших 3 секунд", "контент,хуки,утримання,shorts",
+     "Перші 3 секунди вирішують утримання. Робочі хуки: обіцянка результату, інтрига/питання, "
+     "рух у кадрі, субтитри з першого кадру. Уникай повільного вступу й лого на старті."),
+    ("Частота й розклад постингу", "постинг,розклад,частота,планувальник",
+     "Для росту органіки важлива стабільність: 1–3 якісні пости на день на акаунт, у стабільні "
+     "години. Краще менше, але регулярно й з різним контентом, ніж багато однакового за раз. "
+     "Використовуй Планувальник і Групи для розкладу власного контенту."),
+    ("Проксі та підключення", "проксі,підключення,пристрій,api",
+     "Кожному акаунту — свій стабільний проксі (мобільний/резидентський). Два режими входу: "
+     "через офіційний API (OAuth, найстабільніше) або через пристрій/емулятор (вхід вручну один раз). "
+     "Паролі в застосунку не зберігаються."),
+    ("Монетизація органіки", "монетизація,cpa,офери,pay-per-clip",
+     "Органічний трафік монетизують трьома шляхами: монетизація платформи (перегляди/фонд), "
+     "оплата за кліпи (pay-per-clip) і CPA-офери (трафік на офер через трекінг-лінк + постбек). "
+     "Комбінуй: контент під нішу → перегляди → клік на офер → лід/дохід у трекінгу."),
+]
+
+
+def _seed_wiki():
+    try:
+        from .database import SessionLocal as _S
+        db = _S()
+        try:
+            if (db.query(func.count(WikiArticle.id)).scalar() or 0) == 0:
+                for title, tags, content in _SEED_WIKI:
+                    db.add(WikiArticle(title=title, tags=tags, content=content))
+                db.commit()
+        finally:
+            db.close()
+    except Exception:
+        pass
 
 BASE_DIR = os.path.dirname(__file__)
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
@@ -99,6 +161,7 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 
 # Фоновий планувальник (виконує задачі за розкладом, коли ввімкнено автозапуск)
 runner.start_scheduler()
+_seed_wiki()
 
 
 def _int(v):
@@ -190,10 +253,12 @@ def accounts_list(request: Request, db: Session = Depends(get_db),
     if platform:
         q = q.filter(Account.platform == platform)
     accounts = q.order_by(Account.id.desc()).all()
+    pc = dict(db.query(Post.account_id, func.count(Post.id)).group_by(Post.account_id).all())
+    legit_map = {a.id: legit.score(a, pc.get(a.id, 0)) for a in accounts}
     return render(
         request, "accounts.html", db, active="accounts", accounts=accounts,
         emulators=db.query(Emulator).all(), proxies=db.query(Proxy).all(),
-        offers=db.query(Offer).all(),
+        offers=db.query(Offer).all(), legit_map=legit_map,
         f_status=status, f_platform=platform,
     )
 
@@ -244,6 +309,53 @@ def accounts_delete(acc_id: int, db: Session = Depends(get_db)):
     return RedirectResponse("/accounts", status_code=303)
 
 
+@app.post("/accounts/{acc_id}/edit")
+def accounts_edit(
+    acc_id: int, db: Session = Depends(get_db),
+    platform: str = Form("tiktok"),
+    username: str = Form(...),
+    status: str = Form("new"),
+    warmup_stage: str = Form("none"),
+    niche: str = Form(""),
+    emulator_id: str = Form(None),
+    proxy_id: str = Form(None),
+    offer_id: str = Form(None),
+    group_id: str = Form(None),
+    note: str = Form(""),
+):
+    acc = db.get(Account, acc_id)
+    if not acc:
+        return RedirectResponse("/accounts", status_code=303)
+    acc.platform = platform
+    acc.username = username
+    acc.status = status
+    acc.warmup_stage = warmup_stage
+    acc.niche = niche or None
+    acc.note = note or None
+    acc.emulator_id = _int(emulator_id)
+    acc.proxy_id = _int(proxy_id)
+    acc.offer_id = _int(offer_id)
+    acc.group_id = _int(group_id)
+    db.add(Event(entity_type="account", entity_id=acc_id, level="info",
+                 message=f"Оновлено акаунт {username}"))
+    db.commit()
+    return RedirectResponse(f"/accounts/{acc_id}#info", status_code=303)
+
+
+@app.post("/accounts/{acc_id}/post_now")
+def account_post_now(acc_id: int, request: Request, db: Session = Depends(get_db),
+                     creative_id: str = Form(...)):
+    acc = db.get(Account, acc_id)
+    cid = _int(creative_id)
+    if acc and cid:
+        t = Task(account_id=acc_id, type="post",
+                 payload=json.dumps({"creative_id": cid}), status="queued")
+        db.add(t)
+        db.flush()
+        runner.execute_task(db, t)
+    return RedirectResponse(f"/accounts/{acc_id}#content", status_code=303)
+
+
 # ---------------------- КАРТКА ПРИСТРОЮ (один акаунт = міні-телефон) ----------------------
 @app.get("/accounts/{acc_id}")
 def account_detail(acc_id: int, request: Request, db: Session = Depends(get_db)):
@@ -263,10 +375,14 @@ def account_detail(acc_id: int, request: Request, db: Session = Depends(get_db))
         "connected": bool(acc.api_refresh_token or acc.api_access_token
                           or (acc.platform == "instagram" and prov and prov.configured(cfg))),
     }
+    ready = [c for c in contents if c.status in ("ready", "unique", "clipped")]
+    legit_res = legit.score(acc, len(posts))
     return render(
         request, "account_detail.html", db, active="accounts",
         acc=acc, posts=posts, tasks=tasks, contents=contents, events=events,
-        conn=conn_ctx,
+        conn=conn_ctx, ready_creatives=ready, legit=legit_res,
+        emulators=db.query(Emulator).all(), proxies=db.query(Proxy).all(),
+        offers=db.query(Offer).all(), groups=db.query(Group).all(),
     )
 
 
@@ -506,19 +622,33 @@ def emulators_delete(emu_id: int, db: Session = Depends(get_db)):
 # ---------------------- ПРОКСІ ----------------------
 @app.get("/proxies")
 def proxies_list(request: Request, db: Session = Depends(get_db)):
+    proxies = db.query(Proxy).order_by(Proxy.id.desc()).all()
+    # мапа: проксі → акаунти, що його використовують
+    assigned = {}
+    for a in db.query(Account).filter(Account.proxy_id.isnot(None)).all():
+        assigned.setdefault(a.proxy_id, []).append(a)
+    accounts = db.query(Account).order_by(Account.id.desc()).all()
+    no_proxy = [a for a in accounts if not a.proxy_id]
+    free_ok = db.query(func.count(Proxy.id)).filter(
+        Proxy.status == "free", Proxy.health.in_(("ok", "slow", "unknown"))).scalar() or 0
     return render(request, "proxies.html", db, active="proxies",
-                  proxies=db.query(Proxy).order_by(Proxy.id.desc()).all())
+                  proxies=proxies, assigned=assigned, accounts=accounts,
+                  no_proxy=no_proxy, free_ok=free_ok)
 
 
 @app.post("/proxies/add")
 def proxies_add(
     db: Session = Depends(get_db),
     type: str = Form("mobile"),
+    scheme: str = Form("http"),
     host: str = Form(...),
     port: str = Form(None),
+    username: str = Form(""),
+    password: str = Form(""),
     geo: str = Form(""),
 ):
-    db.add(Proxy(type=type, host=host, port=_int(port), geo=geo or None))
+    db.add(Proxy(type=type, scheme=scheme or "http", host=host, port=_int(port),
+                 username=username or None, password=password or None, geo=geo or None))
     db.commit()
     return RedirectResponse("/proxies", status_code=303)
 
@@ -527,9 +657,81 @@ def proxies_add(
 def proxies_delete(px_id: int, db: Session = Depends(get_db)):
     px = db.get(Proxy, px_id)
     if px:
+        for a in db.query(Account).filter(Account.proxy_id == px_id).all():
+            a.proxy_id = None
         db.delete(px)
         db.commit()
     return RedirectResponse("/proxies", status_code=303)
+
+
+@app.post("/proxies/{px_id}/check")
+def proxy_check_one(px_id: int, request: Request, db: Session = Depends(get_db)):
+    px = db.get(Proxy, px_id)
+    if px:
+        res = proxy_check.check(px.host, px.port)
+        px.health = res["health"]
+        px.latency_ms = res["latency_ms"]
+        px.last_check_at = datetime.utcnow()
+        db.add(Event(entity_type="proxy", entity_id=px.id,
+                     level="info" if res["ok"] else "warning",
+                     message=f"Проксі {px.label}: "
+                             + (f"OK {res['latency_ms']}ms" if res["ok"] else f"недоступний ({res['error']})")))
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/proxies"), status_code=303)
+
+
+@app.post("/proxies/check_all")
+def proxies_check_all(request: Request, db: Session = Depends(get_db)):
+    n = 0
+    for px in db.query(Proxy).all():
+        res = proxy_check.check(px.host, px.port)
+        px.health = res["health"]
+        px.latency_ms = res["latency_ms"]
+        px.last_check_at = datetime.utcnow()
+        n += 1
+    db.add(Event(entity_type="system", level="info", message=f"Перевірено проксі: {n}"))
+    db.commit()
+    return RedirectResponse(request.headers.get("referer", "/proxies"), status_code=303)
+
+
+@app.post("/proxies/{px_id}/assign")
+def proxy_assign(px_id: int, request: Request, db: Session = Depends(get_db),
+                 account_id: str = Form(...)):
+    px = db.get(Proxy, px_id)
+    acc = db.get(Account, _int(account_id)) if _int(account_id) else None
+    if px and acc:
+        acc.proxy_id = px.id
+        px.status = "assigned"
+        db.add(Event(entity_type="account", entity_id=acc.id, level="info",
+                     message=f"Проксі {px.label} призначено акаунту {acc.username}"))
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/proxies"), status_code=303)
+
+
+@app.post("/proxies/{px_id}/unassign")
+def proxy_unassign(px_id: int, request: Request, db: Session = Depends(get_db)):
+    px = db.get(Proxy, px_id)
+    if px:
+        for a in db.query(Account).filter(Account.proxy_id == px_id).all():
+            a.proxy_id = None
+        px.status = "free"
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/proxies"), status_code=303)
+
+
+@app.post("/proxies/assign_free")
+def proxies_assign_free(request: Request, db: Session = Depends(get_db)):
+    """Авто-призначення: кожному акаунту без проксі — вільний робочий проксі."""
+    free = db.query(Proxy).filter(Proxy.status == "free", Proxy.health != "dead").order_by(Proxy.id).all()
+    no_proxy = db.query(Account).filter(Account.proxy_id.is_(None)).order_by(Account.id).all()
+    n = 0
+    for acc, px in zip(no_proxy, free):
+        acc.proxy_id = px.id
+        px.status = "assigned"
+        n += 1
+    db.add(Event(entity_type="system", level="info", message=f"Авто-призначено проксі: {n} акаунтів"))
+    db.commit()
+    return RedirectResponse(request.headers.get("referer", "/proxies"), status_code=303)
 
 
 # ---------------------- КРЕАТИВИ ----------------------
@@ -686,6 +888,21 @@ def _api_cfg(db):
     return {r.key: (r.value or "") for r in rows}
 
 
+def _llm(db):
+    """Обраний LLM-провайдер: ('anthropic'|'ollama', cred, model).
+
+    cred = API-ключ (anthropic) або base_url (ollama).
+    """
+    provider = get_setting(db, "llm_provider", "anthropic")
+    if provider == "ollama":
+        return ("ollama",
+                get_setting(db, "ollama_base_url", ai.OLLAMA_BASE),
+                get_setting(db, "ollama_model", ai.OLLAMA_DEFAULT_MODEL))
+    return ("anthropic",
+            get_setting(db, "anthropic_api_key", ""),
+            get_setting(db, "ai_model", ai.DEFAULT_MODEL))
+
+
 def _redirect_base(request, db):
     """Базовий URL для OAuth-callback (публічний домен або поточний адрес)."""
     return (get_setting(db, "public_base_url", "").rstrip("/")
@@ -778,13 +995,17 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
         "tiktok_client_secret": get_setting(db, "tiktok_client_secret", ""),
         "instagram_user_id": get_setting(db, "instagram_user_id", ""),
         "instagram_access_token": get_setting(db, "instagram_access_token", ""),
+        "llm_provider": get_setting(db, "llm_provider", "anthropic"),
+        "ollama_base_url": get_setting(db, "ollama_base_url", ai.OLLAMA_BASE),
+        "ollama_model": get_setting(db, "ollama_model", ai.OLLAMA_DEFAULT_MODEL),
     }
     cfg = _api_cfg(db)
     prov_status = {p: integrations.provider(p).configured(cfg) for p in PLATFORMS}
+    oll = ai.ollama_status(s["ollama_base_url"])
     return render(request, "settings.html", db, active="settings", s=s,
                   adb=device.adb_available(), adb_path=device.ADB,
                   ios_ok=ios.adb_available(), upload_dir=UPLOAD_DIR,
-                  db_url=str(engine.url), prov_status=prov_status)
+                  db_url=str(engine.url), prov_status=prov_status, ollama=oll)
 
 
 @app.post("/settings")
@@ -802,10 +1023,16 @@ def settings_save(
     tiktok_client_secret: str = Form(""),
     instagram_user_id: str = Form(""),
     instagram_access_token: str = Form(""),
+    llm_provider: str = Form("anthropic"),
+    ollama_base_url: str = Form(""),
+    ollama_model: str = Form(""),
 ):
     # Порожнє поле секрету = не змінювати (щоб не стирати збережений)
     if anthropic_api_key.strip():
         set_setting(db, "anthropic_api_key", anthropic_api_key.strip())
+    set_setting(db, "llm_provider", llm_provider if llm_provider in ("anthropic", "ollama") else "anthropic")
+    set_setting(db, "ollama_base_url", ollama_base_url.strip() or ai.OLLAMA_BASE)
+    set_setting(db, "ollama_model", ollama_model.strip() or ai.OLLAMA_DEFAULT_MODEL)
     set_setting(db, "ai_model", ai_model or ai.DEFAULT_MODEL)
     set_setting(db, "default_platform", default_platform)
     set_setting(db, "default_niche", default_niche)
@@ -1432,3 +1659,122 @@ def group_run(gid: int, request: Request, db: Session = Depends(get_db),
             if t:
                 runner.execute_task(db, t)
     return RedirectResponse(request.headers.get("referer", "/groups"), status_code=303)
+
+
+# ---------------------- WIKI (база знань для RAG) ----------------------
+@app.get("/wiki")
+def wiki_page(request: Request, db: Session = Depends(get_db), q: str = ""):
+    articles = db.query(WikiArticle).order_by(WikiArticle.updated_at.desc()).all()
+    if q:
+        hits = rag.retrieve(articles, q, k=20)
+        articles = [h["article"] for h in hits]
+    return render(request, "wiki.html", db, active="wiki", articles=articles, q=q,
+                  total=db.query(func.count(WikiArticle.id)).scalar() or 0)
+
+
+@app.post("/wiki/add")
+def wiki_add(db: Session = Depends(get_db), title: str = Form(...),
+             tags: str = Form(""), content: str = Form("")):
+    db.add(WikiArticle(title=title, tags=tags or None, content=content or None))
+    db.commit()
+    return RedirectResponse("/wiki", status_code=303)
+
+
+@app.post("/wiki/{aid}/edit")
+def wiki_edit(aid: int, db: Session = Depends(get_db), title: str = Form(...),
+              tags: str = Form(""), content: str = Form("")):
+    a = db.get(WikiArticle, aid)
+    if a:
+        a.title, a.tags, a.content = title, tags or None, content or None
+        db.commit()
+    return RedirectResponse("/wiki", status_code=303)
+
+
+@app.post("/wiki/{aid}/delete")
+def wiki_delete(aid: int, db: Session = Depends(get_db)):
+    a = db.get(WikiArticle, aid)
+    if a:
+        db.delete(a)
+        db.commit()
+    return RedirectResponse("/wiki", status_code=303)
+
+
+# ---------------------- АСИСТЕНТ (LLM + RAG + Skills) ----------------------
+def _app_snapshot(db):
+    s = _ai_summary(db)
+    t = s["totals"]
+    lines = [
+        f"Акаунти за статусом: {s['accounts_by_status']}",
+        f"Акаунти за платформою: {s['accounts_by_platform']}",
+        f"Разом: перегляди {t['views']}, кліки {t['clicks']}, дохід ${t['revenue']}",
+    ]
+    if s["top_posts"]:
+        top = s["top_posts"][0]
+        lines.append(f"Топ-пост: {top['account']} ({top['platform']}) — {top['views']} переглядів")
+    return "\n".join(lines)
+
+
+def _assistant_ctx(db, **extra):
+    return render_assistant(db, **extra)
+
+
+def render_assistant(db, request, answer=None, sources=None, used=None, error=None):
+    provider, cred, model = _llm(db)
+    if provider == "ollama":
+        ready, provider_label = True, f"Локальна Ollama · {model}"
+    else:
+        ready, provider_label = bool(cred), "Anthropic API"
+    return render(request, "assistant.html", db, active="assistant",
+                  has_key=ready, provider_label=provider_label, skills=skills.SKILLS,
+                  accounts=db.query(Account).order_by(Account.id.desc()).all(),
+                  wiki_count=db.query(func.count(WikiArticle.id)).scalar() or 0,
+                  answer=answer, sources=sources, used=used, error=error)
+
+
+@app.get("/assistant")
+def assistant_page(request: Request, db: Session = Depends(get_db)):
+    return render_assistant(db, request)
+
+
+@app.post("/assistant/ask")
+def assistant_ask(request: Request, db: Session = Depends(get_db), question: str = Form(...)):
+    articles = db.query(WikiArticle).all()
+    hits = rag.retrieve(articles, question, k=4)
+    ctx, sources = rag.build_context(hits, _app_snapshot(db))
+    user = f"Контекст:\n{ctx}\n\nПитання: {question}"
+    provider, cred, model = _llm(db)
+    res = ai.complete(provider, cred, model, skills.SYSTEM_BASE, user) if cred else {"ok": False, "error": "no_key"}
+    answer = res.get("text") if res.get("ok") else None
+    error = None if res.get("ok") else res.get("error")
+    db.add(Event(entity_type="system", level="info", message=f"Асистент: питання «{question[:50]}»"))
+    db.commit()
+    return render_assistant(db, request, answer=answer, sources=sources,
+                            used=f"Питання: {question}", error=error)
+
+
+@app.post("/assistant/skill")
+def assistant_skill(request: Request, db: Session = Depends(get_db),
+                    skill: str = Form(...), account_id: str = Form(None),
+                    niche: str = Form("")):
+    sk = skills.get(skill)
+    if not sk:
+        return render_assistant(db, request, error="невідомий скіл")
+    acc = db.get(Account, _int(account_id)) if _int(account_id) else None
+    posts_count = db.query(func.count(Post.id)).filter(Post.account_id == acc.id).scalar() if acc else 0
+    ctx_data = {"acc": acc, "niche": niche or (acc.niche if acc else ""),
+                "legit": legit.score(acc, posts_count) if acc else {}}
+    system, task = sk["build"](ctx_data)
+    articles = db.query(WikiArticle).all()
+    hits = rag.retrieve(articles, sk["rag"] + " " + (ctx_data["niche"] or ""), k=4)
+    ctx, sources = rag.build_context(hits, _app_snapshot(db))
+    user = f"Контекст:\n{ctx}\n\nЗадача: {task}"
+    provider, cred, model = _llm(db)
+    res = ai.complete(provider, cred, model, system, user) if cred else {"ok": False, "error": "no_key"}
+    answer = res.get("text") if res.get("ok") else None
+    error = None if res.get("ok") else res.get("error")
+    db.add(Event(entity_type="system", level="info",
+                 message=f"Скіл «{sk['title']}»" + (f" · {acc.username}" if acc else "")))
+    db.commit()
+    return render_assistant(db, request, answer=answer, sources=sources,
+                            used=f"Скіл: {sk['title']}" + (f" · {acc.username}" if acc else ""),
+                            error=error)

@@ -77,14 +77,28 @@ class Proxy(Base):
     __tablename__ = "proxies"
     id = Column(Integer, primary_key=True)
     type = Column(String, default="mobile")
+    scheme = Column(String, default="http")  # http | https | socks5
     host = Column(String, nullable=False)
     port = Column(Integer)
+    username = Column(String)   # логін проксі (опційно)
+    password = Column(String)   # пароль проксі (опційно)
     geo = Column(String)
     status = Column(String, default="free")  # free/assigned/dead
     health = Column(String, default="unknown")
+    latency_ms = Column(Integer)
+    last_check_at = Column(DateTime)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     accounts = relationship("Account", back_populates="proxy")
+
+    @property
+    def url(self):
+        auth = f"{self.username}:{self.password}@" if self.username else ""
+        return f"{self.scheme or 'http'}://{auth}{self.host}:{self.port or ''}"
+
+    @property
+    def label(self):
+        return f"{self.host}:{self.port or ''}"
 
 
 class Fingerprint(Base):
@@ -256,3 +270,14 @@ class Setting(Base):
     id = Column(Integer, primary_key=True)
     key = Column(String, unique=True, nullable=False)
     value = Column(Text)
+
+
+class WikiArticle(Base):
+    """База знань (Wiki) — корпус для RAG: best-practices, інструкції, нотатки."""
+    __tablename__ = "wiki_articles"
+    id = Column(Integer, primary_key=True)
+    title = Column(String, nullable=False)
+    tags = Column(String)       # через кому
+    content = Column(Text)      # markdown/текст
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
