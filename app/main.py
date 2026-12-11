@@ -16,8 +16,9 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Upload
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import event as sa_event
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, with_loader_criteria
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (
@@ -67,6 +68,34 @@ from .models import (
 
 Base.metadata.create_all(bind=engine)
 
+# ---------------------- ІЗОЛЯЦІЯ ДАНИХ (автоматична, на рівні БД) ----------------------
+# Усі ці сутності належать конкретному користувачу. Фільтр і проставляння власника
+# відбуваються автоматично для КОЖНОГО запиту — неможливо «забути» маршрут.
+_OWNED_MODELS = (Machine, Emulator, Proxy, Offer, Account, Creative,
+                 Scenario, Task, Post, Metric, Event, Group, ChatMessage)
+
+
+@sa_event.listens_for(Session, "do_orm_execute")
+def _tenant_select(state):
+    if not state.is_select:
+        return
+    oid = state.session.info.get("owner_id")
+    if oid is None:
+        return
+    for _M in _OWNED_MODELS:
+        state.statement = state.statement.options(
+            with_loader_criteria(_M, _M.owner_id == oid, include_aliases=True))
+
+
+@sa_event.listens_for(Session, "before_flush")
+def _tenant_insert(session, _ctx, _instances):
+    oid = session.info.get("owner_id")
+    if oid is None:
+        return
+    for obj in session.new:
+        if isinstance(obj, _OWNED_MODELS) and getattr(obj, "owner_id", None) is None:
+            obj.owner_id = oid
+
 
 def _ensure_schema():
     """Легка авто-міграція для нових колонок (SQLite dev)."""
@@ -111,6 +140,16 @@ def _ensure_schema():
         ):
             if col not in pxcols:
                 conn.exec_driver_sql(f"ALTER TABLE proxies ADD COLUMN {col} {ddl}")
+        # Ізоляція між користувачами: owner_id на всіх сутностях.
+        for tbl in ("machines", "emulators", "proxies", "offers", "accounts",
+                    "creatives", "scenarios", "tasks", "posts", "metrics",
+                    "events", "groups", "chat_messages"):
+            try:
+                cols = [r[1] for r in conn.exec_driver_sql(f"PRAGMA table_info({tbl})").fetchall()]
+                if cols and "owner_id" not in cols:
+                    conn.exec_driver_sql(f"ALTER TABLE {tbl} ADD COLUMN owner_id INTEGER")
+            except Exception:
+                pass
 
 
 try:
@@ -214,13 +253,14 @@ def _session_secret(db):
     return val
 
 
-_PUBLIC_PATHS = {"/login", "/register", "/logout", "/health", "/favicon.ico"}
+# Публічні маршрути: вхід + зовнішні трекери (CPA-постбек і редірект кліків).
+_PUBLIC_PATHS = {"/login", "/register", "/logout", "/health", "/favicon.ico", "/postback"}
 
 
 @app.middleware("http")
 async def _auth_gate(request: Request, call_next):
     path = request.url.path
-    if path.startswith("/static") or path in _PUBLIC_PATHS:
+    if path.startswith("/static") or path.startswith("/r/") or path in _PUBLIC_PATHS:
         return await call_next(request)
     db = SessionLocal()
     try:
@@ -232,6 +272,7 @@ async def _auth_gate(request: Request, call_next):
         user = db.get(User, uid) if uid else None
         if not user:
             return RedirectResponse("/login", status_code=303)
+        request.state.user_id = user.id
         request.state.user_email = user.email
         request.state.user_role = user.role
     finally:
@@ -262,6 +303,18 @@ def register_do(request: Request, db: Session = Depends(get_db),
     u = User(email=email, password_hash=auth.hash_password(password), role=role)
     db.add(u)
     db.commit()
+    if role == "admin":
+        # Перший адмін успадковує наявні (ще нічиї) дані, щоб нічого не зникло.
+        from sqlalchemy import text as _text
+        for _t in ("machines", "emulators", "proxies", "offers", "accounts",
+                   "creatives", "scenarios", "tasks", "posts", "metrics",
+                   "events", "groups", "chat_messages"):
+            try:
+                db.execute(_text(f"UPDATE {_t} SET owner_id=:o WHERE owner_id IS NULL"),
+                           {"o": u.id})
+            except Exception:
+                pass
+        db.commit()
     secret = _session_secret(db)
     resp = RedirectResponse("/", status_code=303)
     resp.set_cookie(auth.COOKIE, auth.sign_session(u.id, secret),
@@ -307,6 +360,7 @@ def health(db: Session = Depends(get_db)):
         db_ok = True
     except Exception:
         db_ok = False
+    # Публічний ендпойнт — лише системний стан, без даних користувачів.
     return {
         "ok": db_ok,
         "db": str(engine.url).split("://")[0],
@@ -315,8 +369,6 @@ def health(db: Session = Depends(get_db)):
         "ffmpeg": content_engine.ffmpeg_available(),
         "llm_provider": _llm(db)[0],
         "scheduler": getattr(runner, "_started", False),
-        "accounts": db.query(func.count(Account.id)).scalar() or 0,
-        "devices": db.query(func.count(Emulator.id)).scalar() or 0,
     }
 
 
@@ -336,6 +388,25 @@ def _float(v):
         return float(v)
     except (TypeError, ValueError):
         return 0.0
+
+
+# ---------------------- ІЗОЛЯЦІЯ ДАНИХ (multi-tenant) ----------------------
+def _uid(request):
+    """ID поточного користувача (встановлюється гейтом автентифікації)."""
+    return getattr(request.state, "user_id", None)
+
+
+def owned(db, request, Model):
+    """Запит до сутностей лише поточного користувача."""
+    return db.query(Model).filter(Model.owner_id == _uid(request))
+
+
+def get_owned(db, request, Model, oid):
+    """Отримати об'єкт за id ЛИШЕ якщо він належить поточному користувачу (інакше None)."""
+    obj = db.get(Model, oid) if oid is not None else None
+    if obj is None or getattr(obj, "owner_id", None) != _uid(request):
+        return None
+    return obj
 
 
 def render(request, name, db, **ctx):

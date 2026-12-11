@@ -187,7 +187,7 @@ def execute_task(db, task):
             post = Post(
                 account_id=task.account_id, creative_id=cid,
                 platform=acc.platform if acc else "tiktok",
-                url=posted_url,
+                url=posted_url, owner_id=(acc.owner_id if acc else None),
                 status="posted", posted_at=datetime.utcnow(),
             )
             db.add(post)
@@ -211,11 +211,13 @@ def execute_task(db, task):
         task.result = json.dumps({"mode": mode_label, "log": log}, ensure_ascii=False)
         _mode_uk = {"api": "через API", "live": "наживо", "sim": "симуляція"}.get(mode_label, mode_label)
         db.add(Event(entity_type="task", entity_id=task.id, level="info",
+                     owner_id=(acc.owner_id if acc else None),
                      message=f"Задачу #{task.id} виконано ({_mode_uk})"))
     except Exception as e:
         task.status = "error"
         task.error = str(e)
         db.add(Event(entity_type="task", entity_id=task.id, level="error",
+                     owner_id=(acc.owner_id if acc else None),
                      message=f"Помилка задачі #{task.id}: {e}"))
     db.commit()
     return task.status

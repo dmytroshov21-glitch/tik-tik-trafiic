@@ -51,6 +51,7 @@ class Group(Base):
     """Група акаунтів — щоб запускати сценарій/постинг одразу на багатьох (ферма)."""
     __tablename__ = "groups"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     name = Column(String, nullable=False)
     note = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
@@ -61,6 +62,7 @@ class Group(Base):
 class Machine(Base):
     __tablename__ = "machines"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     name = Column(String, nullable=False)
     host = Column(String, default="localhost")
     capacity = Column(Integer, default=10)  # скільки емуляторів тягне
@@ -73,6 +75,7 @@ class Machine(Base):
 class Emulator(Base):
     __tablename__ = "emulators"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     name = Column(String, nullable=False)
     os = Column(String, default="android")  # android | ios
     type = Column(String, default="LDPlayer")
@@ -90,6 +93,7 @@ class Emulator(Base):
 class Proxy(Base):
     __tablename__ = "proxies"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     type = Column(String, default="mobile")
     scheme = Column(String, default="http")  # http | https | socks5
     host = Column(String, nullable=False)
@@ -130,6 +134,7 @@ class Fingerprint(Base):
 class Offer(Base):
     __tablename__ = "offers"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     name = Column(String, nullable=False)
     vertical = Column(String, default="other")
     tracking_link = Column(String)
@@ -144,6 +149,7 @@ class Offer(Base):
 class Account(Base):
     __tablename__ = "accounts"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     platform = Column(String, default="tiktok")
     username = Column(String, nullable=False)
     status = Column(String, default="new")
@@ -180,6 +186,7 @@ class Account(Base):
 class Creative(Base):
     __tablename__ = "creatives"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     title = Column(String)
     source = Column(String)  # звідки (стрім/канал/власне)
     file_path = Column(String)
@@ -197,6 +204,7 @@ class Scenario(Base):
     """Сценарій = «записана задача» для акаунта (прогрів/постинг/активність)."""
     __tablename__ = "scenarios"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     name = Column(String, nullable=False)
     type = Column(String, default="post")  # warmup/post/engage
     steps = Column(Text)  # json як рядок
@@ -208,6 +216,7 @@ class Task(Base):
     """Конкретна задача в черзі (оживає на Етапі 3)."""
     __tablename__ = "tasks"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     account_id = Column(Integer, ForeignKey("accounts.id"))
     scenario_id = Column(Integer, ForeignKey("scenarios.id"))
     type = Column(String, default="post")
@@ -222,6 +231,7 @@ class Task(Base):
 class Post(Base):
     __tablename__ = "posts"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     account_id = Column(Integer, ForeignKey("accounts.id"))
     creative_id = Column(Integer, ForeignKey("creatives.id"))
     offer_id = Column(Integer, ForeignKey("offers.id"))
@@ -249,6 +259,7 @@ class Metric(Base):
     """Історія метрик у часі (графіки на Етапі 4)."""
     __tablename__ = "metrics"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     entity_type = Column(String)  # post/account/offer
     entity_id = Column(Integer)
     ts = Column(DateTime, default=datetime.utcnow)
@@ -268,6 +279,7 @@ class Event(Base):
     """
     __tablename__ = "events"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     entity_type = Column(String)
     entity_id = Column(Integer)
     level = Column(String, default="info")  # info/warning/error
@@ -290,6 +302,7 @@ class ChatMessage(Base):
     """Історія чату з AI-асистентом (діалог для вирішення проблем)."""
     __tablename__ = "chat_messages"
     id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)  # ізоляція між користувачами
     role = Column(String, default="user")  # user | assistant
     content = Column(Text)
     ts = Column(DateTime, default=datetime.utcnow)

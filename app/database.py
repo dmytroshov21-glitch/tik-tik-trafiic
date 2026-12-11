@@ -6,6 +6,7 @@ SQLite для старту (нуль налаштувань), але через 
 """
 import os
 
+from fastapi import Request
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
 
@@ -32,8 +33,18 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, futu
 Base = declarative_base()
 
 
-def get_db():
+def get_db(request: Request):
+    """Сесія БД, прив'язана до поточного користувача (для ізоляції даних).
+
+    owner_id береться з request.state (його ставить гейт автентифікації);
+    фонові процеси створюють сесію без request → owner_id=None → працюють
+    системно (без фільтра), що правильно для планувальника.
+    """
     db = SessionLocal()
+    try:
+        db.info["owner_id"] = getattr(getattr(request, "state", None), "user_id", None)
+    except Exception:
+        db.info["owner_id"] = None
     try:
         yield db
     finally:

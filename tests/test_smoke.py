@@ -66,3 +66,27 @@ def test_proxy_add_check_delete():
     r = client.post("/proxies/add",
                     data={"host": "127.0.0.1", "port": "9", "scheme": "http", "type": "mobile"})
     assert r.status_code == 200
+
+
+def test_tenant_isolation():
+    """Два користувачі не бачать і не чіпають дані одне одного."""
+    u1 = TestClient(app)
+    u2 = TestClient(app)
+    u1.post("/register", data={"email": "iso1@test.local", "password": "secret1"})
+    u2.post("/register", data={"email": "iso2@test.local", "password": "secret1"})
+    u1.post("/accounts/add", data={"username": "ISO_U1", "platform": "tiktok"})
+
+    db = SessionLocal()
+    acc = db.query(Account).filter(Account.username == "ISO_U1").first()
+    aid = acc.id
+    db.close()
+
+    # u2 не бачить акаунт u1 у списку
+    assert "ISO_U1" not in u2.get("/accounts").text
+    # u2 не може відкрити акаунт u1 (IDOR заблоковано)
+    assert u2.get(f"/accounts/{aid}", follow_redirects=False).status_code == 303
+    # u2 не може видалити акаунт u1
+    u2.post(f"/accounts/{aid}/delete")
+    db = SessionLocal()
+    assert db.query(Account).filter(Account.id == aid).first() is not None
+    db.close()
