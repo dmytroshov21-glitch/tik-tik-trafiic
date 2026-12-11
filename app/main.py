@@ -209,8 +209,11 @@ app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "static")), na
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 
-# Фоновий планувальник (виконує задачі за розкладом, коли ввімкнено автозапуск)
-runner.start_scheduler()
+# Фоновий планувальник (виконує задачі за розкладом, коли ввімкнено автозапуск).
+# AO_SCHEDULER=0 вимикає його в цьому процесі — щоб при кількох веб-воркерах
+# планувальник працював лише в одному (без дублювання задач).
+if os.environ.get("AO_SCHEDULER", "1") != "0":
+    runner.start_scheduler()
 _seed_wiki()
 
 

@@ -1,0 +1,7 @@
+# Серверний деплой (без десктоп-бібліотек: pywebview/pyinstaller не потрібні).
+fastapi
+uvicorn[standard]
+jinja2
+sqlalchemy
+python-multipart
+psycopg2-binary

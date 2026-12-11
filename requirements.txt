@@ -10,3 +10,6 @@ pywebview
 # Тести (dev): .venv/bin/pytest -q
 pytest
 httpx
+
+# PostgreSQL (для продакшну; локально з SQLite не потрібен)
+psycopg2-binary
