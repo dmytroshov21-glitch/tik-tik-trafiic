@@ -6,6 +6,8 @@ __pycache__/
 
 # Локальна БД (містить налаштування/ключі) — не комітимо
 arbitrage.db
+arbitrage.db-wal
+arbitrage.db-shm
 *.sqlite
 *.sqlite3
 
