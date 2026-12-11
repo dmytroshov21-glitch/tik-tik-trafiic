@@ -90,3 +90,19 @@ def test_tenant_isolation():
     db = SessionLocal()
     assert db.query(Account).filter(Account.id == aid).first() is not None
     db.close()
+
+
+def test_per_user_settings():
+    """Налаштування (ключі/дефолти) окремі в кожного користувача."""
+    u1 = TestClient(app)
+    u2 = TestClient(app)
+    u1.post("/register", data={"email": "s1@test.local", "password": "secret1"})
+    u2.post("/register", data={"email": "s2@test.local", "password": "secret1"})
+    u1.post("/settings", data={"ai_model": "model-U1", "default_platform": "tiktok",
+                               "daily_limit": "9", "default_niche": "niche-U1"})
+    u2.post("/settings", data={"ai_model": "model-U2", "default_platform": "youtube",
+                               "daily_limit": "1", "default_niche": "niche-U2"})
+    t1 = u1.get("/settings").text
+    t2 = u2.get("/settings").text
+    assert "niche-U1" in t1 and "niche-U2" not in t1
+    assert "niche-U2" in t2 and "niche-U1" not in t2

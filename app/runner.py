@@ -18,11 +18,13 @@ from sqlalchemy import func
 
 from . import device, integrations, ios
 from .database import SessionLocal
-from .models import Account, Creative, Event, Post, Setting, Task
+from .models import Account, Creative, Event, Post, Setting, Task, UserSetting
 
 
 def _daily_limit(db):
-    s = db.query(Setting).filter(Setting.key == "daily_limit").first()
+    oid = db.info.get("owner_id")
+    s = (db.query(UserSetting)
+         .filter(UserSetting.owner_id == oid, UserSetting.key == "daily_limit").first())
     try:
         return int(s.value) if s and s.value else 0
     except (TypeError, ValueError):
@@ -41,7 +43,9 @@ _API_KEYS = (
 
 
 def _settings(db):
-    rows = db.query(Setting).filter(Setting.key.in_(_API_KEYS)).all()
+    oid = db.info.get("owner_id")
+    rows = (db.query(UserSetting)
+            .filter(UserSetting.owner_id == oid, UserSetting.key.in_(_API_KEYS)).all())
     return {r.key: (r.value or "") for r in rows}
 
 
@@ -137,6 +141,9 @@ def _post_api(db, acc, cr, cfg, log):
 def execute_task(db, task):
     """Виконати одну задачу. Повертає підсумковий статус."""
     acc = db.get(Account, task.account_id) if task.account_id else None
+    # Налаштування (API-ключі, ліміти) читаємо під власника цієї задачі.
+    if acc is not None:
+        db.info["owner_id"] = acc.owner_id
     be = _backend_for(acc)
     serial = _serial_for(acc)
     connected = bool(serial and be.adb_available() and be.is_connected(serial))

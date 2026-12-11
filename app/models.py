@@ -14,6 +14,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -306,6 +307,16 @@ class ChatMessage(Base):
     role = Column(String, default="user")  # user | assistant
     content = Column(Text)
     ts = Column(DateTime, default=datetime.utcnow)
+
+
+class UserSetting(Base):
+    """Налаштування КОЖНОГО користувача окремо (API-ключі, AI, дефолти)."""
+    __tablename__ = "user_settings"
+    id = Column(Integer, primary_key=True)
+    owner_id = Column(Integer, index=True)
+    key = Column(String, nullable=False)
+    value = Column(Text)
+    __table_args__ = (UniqueConstraint("owner_id", "key", name="uq_user_setting"),)
 
 
 class WikiArticle(Base):

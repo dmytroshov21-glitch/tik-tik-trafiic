@@ -64,6 +64,7 @@ from .models import (
     Setting,
     Task,
     User,
+    UserSetting,
     WikiArticle,
 )
 
@@ -1093,17 +1094,35 @@ def posts_delete(post_id: int, db: Session = Depends(get_db)):
 
 
 # ---------------------- НАЛАШТУВАННЯ ----------------------
+# Ці налаштування — глобальні (на застосунок), решта — у кожного користувача своя.
+_GLOBAL_SETTING_KEYS = {"session_secret", "autorun", "ai_model_pulling"}
+
+
 def get_setting(db, key, default=""):
-    s = db.query(Setting).filter(Setting.key == key).first()
+    if key in _GLOBAL_SETTING_KEYS:
+        s = db.query(Setting).filter(Setting.key == key).first()
+        return s.value if s and s.value is not None else default
+    oid = db.info.get("owner_id")
+    s = (db.query(UserSetting)
+         .filter(UserSetting.owner_id == oid, UserSetting.key == key).first())
     return s.value if s and s.value is not None else default
 
 
 def set_setting(db, key, value):
-    s = db.query(Setting).filter(Setting.key == key).first()
+    if key in _GLOBAL_SETTING_KEYS:
+        s = db.query(Setting).filter(Setting.key == key).first()
+        if s:
+            s.value = value
+        else:
+            db.add(Setting(key=key, value=value))
+        return
+    oid = db.info.get("owner_id")
+    s = (db.query(UserSetting)
+         .filter(UserSetting.owner_id == oid, UserSetting.key == key).first())
     if s:
         s.value = value
     else:
-        db.add(Setting(key=key, value=value))
+        db.add(UserSetting(owner_id=oid, key=key, value=value))
 
 
 # Креденшли API-додатків (для провайдерів інтеграцій).
@@ -1116,8 +1135,7 @@ _API_SETTING_KEYS = (
 
 
 def _api_cfg(db):
-    rows = db.query(Setting).filter(Setting.key.in_(_API_SETTING_KEYS)).all()
-    return {r.key: (r.value or "") for r in rows}
+    return {k: get_setting(db, k, "") for k in _API_SETTING_KEYS}
 
 
 def _llm(db):
