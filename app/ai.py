@@ -13,7 +13,8 @@ DEFAULT_MODEL = "claude-sonnet-5-5"
 
 # Локальна нейромережа через Ollama (опенсорс-моделі: llama, qwen, mistral…)
 OLLAMA_BASE = "http://localhost:11434"
-OLLAMA_DEFAULT_MODEL = "llama3.1"
+# Маленька модель за замовчуванням — швидко качається (~1–1.3 ГБ) і легка.
+OLLAMA_DEFAULT_MODEL = "llama3.2:1b"
 
 SYSTEM = (
     "Ти — аналітик органічного трафіку та коротких відео (TikTok/YouTube Shorts/Reels). "
@@ -37,6 +38,20 @@ def ollama_status(base_url=None):
         return {"ok": True, "models": models}
     except Exception as e:
         return {"ok": False, "error": str(e), "models": []}
+
+
+def ollama_pull(base_url, model):
+    """Завантажити (один раз) локальну модель через Ollama /api/pull."""
+    base = (base_url or OLLAMA_BASE).rstrip("/")
+    body = json.dumps({"name": model or OLLAMA_DEFAULT_MODEL, "stream": False}).encode("utf-8")
+    req = urllib.request.Request(base + "/api/pull", data=body, method="POST",
+                                 headers={"content-type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=3600) as r:
+            r.read()
+        return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
 
 
 def chat_ollama(base_url, model, system, user, max_tokens=1500):

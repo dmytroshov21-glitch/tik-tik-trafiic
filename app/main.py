@@ -8,6 +8,7 @@ import calendar as calmod
 import json
 import os
 import shutil
+import threading
 from datetime import date, datetime
 from typing import List
 
@@ -894,7 +895,7 @@ def _llm(db):
 
     cred = API-ключ (anthropic) або base_url (ollama).
     """
-    provider = get_setting(db, "llm_provider", "anthropic")
+    provider = get_setting(db, "llm_provider", "ollama")
     if provider == "ollama":
         return ("ollama",
                 get_setting(db, "ollama_base_url", ai.OLLAMA_BASE),
@@ -996,17 +997,20 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
         "tiktok_client_secret": get_setting(db, "tiktok_client_secret", ""),
         "instagram_user_id": get_setting(db, "instagram_user_id", ""),
         "instagram_access_token": get_setting(db, "instagram_access_token", ""),
-        "llm_provider": get_setting(db, "llm_provider", "anthropic"),
+        "llm_provider": get_setting(db, "llm_provider", "ollama"),
         "ollama_base_url": get_setting(db, "ollama_base_url", ai.OLLAMA_BASE),
         "ollama_model": get_setting(db, "ollama_model", ai.OLLAMA_DEFAULT_MODEL),
     }
     cfg = _api_cfg(db)
     prov_status = {p: integrations.provider(p).configured(cfg) for p in PLATFORMS}
     oll = ai.ollama_status(s["ollama_base_url"])
+    ai_pulling = get_setting(db, "ai_model_pulling", "")
+    ai_ready = oll.get("ok") and (s["ollama_model"] in oll.get("models", []))
     return render(request, "settings.html", db, active="settings", s=s,
                   adb=device.adb_available(), adb_path=device.ADB,
                   ios_ok=ios.adb_available(), upload_dir=UPLOAD_DIR,
-                  db_url=str(engine.url), prov_status=prov_status, ollama=oll)
+                  db_url=str(engine.url), prov_status=prov_status, ollama=oll,
+                  ai_pulling=ai_pulling, ai_ready=ai_ready)
 
 
 @app.post("/settings")
@@ -1048,6 +1052,41 @@ def settings_save(
     set_setting(db, "instagram_user_id", instagram_user_id.strip())
     if instagram_access_token.strip():
         set_setting(db, "instagram_access_token", instagram_access_token.strip())
+    db.commit()
+    return RedirectResponse("/settings", status_code=303)
+
+
+def _pull_worker(base, model):
+    ai.ollama_pull(base, model)
+    from .database import SessionLocal
+    db = SessionLocal()
+    try:
+        set_setting(db, "ai_model_pulling", "")
+        db.commit()
+    finally:
+        db.close()
+
+
+@app.post("/settings/ai_setup")
+def ai_setup(db: Session = Depends(get_db)):
+    """Увімкнути вбудований AI: провайдер=Ollama + авто-завантаження малої моделі."""
+    set_setting(db, "llm_provider", "ollama")
+    base = get_setting(db, "ollama_base_url", ai.OLLAMA_BASE)
+    model = get_setting(db, "ollama_model", ai.OLLAMA_DEFAULT_MODEL)
+    db.commit()
+    st = ai.ollama_status(base)
+    if not st.get("ok"):
+        db.add(Event(entity_type="system", level="warning",
+                     message="AI-двигун: Ollama не запущена. Встанови з ollama.com і запусти `ollama serve`."))
+        db.commit()
+        return RedirectResponse("/settings", status_code=303)
+    if model not in st.get("models", []):
+        set_setting(db, "ai_model_pulling", model)
+        db.commit()
+        threading.Thread(target=_pull_worker, args=(base, model), daemon=True).start()
+        db.add(Event(entity_type="system", level="info", message=f"AI-двигун: завантаження моделі {model}…"))
+    else:
+        db.add(Event(entity_type="system", level="info", message=f"AI-двигун готовий: {model}"))
     db.commit()
     return RedirectResponse("/settings", status_code=303)
 
