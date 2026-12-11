@@ -34,3 +34,6 @@ qr-arbitrage.png
 
 # Тест-база
 test_smoke.db*
+
+# Бекапи БД
+backups/

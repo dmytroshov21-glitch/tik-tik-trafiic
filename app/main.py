@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (
     ai,
+    auth,
     content_engine,
     device,
     integrations,
@@ -60,6 +61,7 @@ from .models import (
     Scenario,
     Setting,
     Task,
+    User,
     WikiArticle,
 )
 
@@ -201,6 +203,102 @@ async def _unhandled_exc(request: Request, exc: Exception):
     return JSONResponse({"detail": "internal error"}, status_code=500)
 
 
+def _session_secret(db):
+    s = db.query(Setting).filter(Setting.key == "session_secret").first()
+    if s and s.value:
+        return s.value
+    import secrets as _secrets
+    val = _secrets.token_hex(32)
+    db.add(Setting(key="session_secret", value=val))
+    db.commit()
+    return val
+
+
+_PUBLIC_PATHS = {"/login", "/register", "/logout", "/health", "/favicon.ico"}
+
+
+@app.middleware("http")
+async def _auth_gate(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/static") or path in _PUBLIC_PATHS:
+        return await call_next(request)
+    db = SessionLocal()
+    try:
+        has_users = (db.query(func.count(User.id)).scalar() or 0) > 0
+        if not has_users:
+            return RedirectResponse("/register", status_code=303)
+        secret = _session_secret(db)
+        uid = auth.read_session(request.cookies.get(auth.COOKIE), secret)
+        user = db.get(User, uid) if uid else None
+        if not user:
+            return RedirectResponse("/login", status_code=303)
+        request.state.user_email = user.email
+        request.state.user_role = user.role
+    finally:
+        db.close()
+    return await call_next(request)
+
+
+@app.get("/register")
+def register_page(request: Request, db: Session = Depends(get_db)):
+    first = (db.query(func.count(User.id)).scalar() or 0) == 0
+    return templates.TemplateResponse(request, "login.html",
+                                      {"mode": "register", "first": first, "error": None})
+
+
+@app.post("/register")
+def register_do(request: Request, db: Session = Depends(get_db),
+                email: str = Form(...), password: str = Form(...)):
+    email = email.strip().lower()
+    if not email or len(password) < 6:
+        return templates.TemplateResponse(request, "login.html",
+                                          {"mode": "register", "first": True,
+                                           "error": "Email і пароль від 6 символів."})
+    if db.query(User).filter(User.email == email).first():
+        return templates.TemplateResponse(request, "login.html",
+                                          {"mode": "register", "first": False,
+                                           "error": "Такий email уже є."})
+    role = "admin" if (db.query(func.count(User.id)).scalar() or 0) == 0 else "user"
+    u = User(email=email, password_hash=auth.hash_password(password), role=role)
+    db.add(u)
+    db.commit()
+    secret = _session_secret(db)
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie(auth.COOKIE, auth.sign_session(u.id, secret),
+                    httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
+    return resp
+
+
+@app.get("/login")
+def login_page(request: Request, db: Session = Depends(get_db)):
+    if (db.query(func.count(User.id)).scalar() or 0) == 0:
+        return RedirectResponse("/register", status_code=303)
+    return templates.TemplateResponse(request, "login.html",
+                                      {"mode": "login", "first": False, "error": None})
+
+
+@app.post("/login")
+def login_do(request: Request, db: Session = Depends(get_db),
+             email: str = Form(...), password: str = Form(...)):
+    u = db.query(User).filter(User.email == email.strip().lower()).first()
+    if not u or not auth.verify_password(password, u.password_hash):
+        return templates.TemplateResponse(request, "login.html",
+                                          {"mode": "login", "first": False,
+                                           "error": "Невірний email або пароль."})
+    secret = _session_secret(db)
+    resp = RedirectResponse("/", status_code=303)
+    resp.set_cookie(auth.COOKIE, auth.sign_session(u.id, secret),
+                    httponly=True, samesite="lax", max_age=60 * 60 * 24 * 30)
+    return resp
+
+
+@app.get("/logout")
+def logout(db: Session = Depends(get_db)):
+    resp = RedirectResponse("/login", status_code=303)
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
 @app.get("/health")
 def health(db: Session = Depends(get_db)):
     """Самоперевірка для тестів: що працює, що налаштовано."""
@@ -254,9 +352,11 @@ def render(request, name, db, **ctx):
         "creative_statuses": CREATIVE_STATUSES,
         "post_statuses": POST_STATUSES,
         "offer_verticals": OFFER_VERTICALS,
+        "user_email": getattr(request.state, "user_email", None),
+        "user_role": getattr(request.state, "user_role", None),
     }
     base.update(ctx)
-    return templates.TemplateResponse(name, base)
+    return templates.TemplateResponse(request, name, base)
 
 
 # ---------------------- ДАШБОРД ----------------------
@@ -1109,6 +1209,27 @@ def settings_save(
     set_setting(db, "instagram_user_id", instagram_user_id.strip())
     if instagram_access_token.strip():
         set_setting(db, "instagram_access_token", instagram_access_token.strip())
+    db.commit()
+    return RedirectResponse("/settings", status_code=303)
+
+
+@app.post("/settings/backup")
+def settings_backup(request: Request, db: Session = Depends(get_db)):
+    url = str(engine.url)
+    if url.startswith("sqlite"):
+        src = os.path.join(PROJECT_ROOT, "arbitrage.db")
+        bdir = os.path.join(PROJECT_ROOT, "backups")
+        os.makedirs(bdir, exist_ok=True)
+        dst = os.path.join(bdir, f"arbitrage-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}.db")
+        if os.path.exists(src):
+            shutil.copy2(src, dst)
+            db.add(Event(entity_type="system", level="info",
+                         message=f"Бекап БД: backups/{os.path.basename(dst)}"))
+        else:
+            db.add(Event(entity_type="system", level="warning", message="Бекап: файл БД не знайдено"))
+    else:
+        db.add(Event(entity_type="system", level="info",
+                     message="Бекап: для PostgreSQL використовуй pg_dump"))
     db.commit()
     return RedirectResponse("/settings", status_code=303)
 

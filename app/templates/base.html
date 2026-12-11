@@ -48,7 +48,10 @@
       <a href="/settings" class="{{ 'on' if active=='settings' else '' }}">
         <svg viewBox="0 0 24 24" class="ic"><circle cx="12" cy="12" r="3"/><path d="M19.4 12a7.4 7.4 0 0 0-.1-1.2l2-1.5-1.9-3.3-2.4 1a7.3 7.3 0 0 0-2-1.2L16.5 3H10l-.5 2.6a7.3 7.3 0 0 0-2 1.2l-2.4-1L3.2 9.3l2 1.5a7.4 7.4 0 0 0 0 2.4l-2 1.5 1.9 3.3 2.4-1a7.3 7.3 0 0 0 2 1.2L10 21h6.5l.5-2.6a7.3 7.3 0 0 0 2-1.2l2.4 1 1.9-3.3-2-1.5c.1-.4.1-.8.1-1.2z"/></svg><span>Налаштування</span></a>
     </nav>
-    <div class="stage"><span class="livedot sm"></span>v0.3 · онлайн</div>
+    <div class="stage">
+      {% if user_email %}<div class="userbox"><span class="udot"></span><span class="uemail" title="{{ user_email }}">{{ user_email }}</span><a href="/logout" title="Вийти">↩</a></div>{% endif %}
+      <div><span class="livedot sm"></span>v0.4 · онлайн</div>
+    </div>
   </aside>
   <main class="content">
     {% block content %}{% endblock %}

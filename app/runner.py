@@ -14,9 +14,19 @@ import threading
 import time
 from datetime import datetime
 
+from sqlalchemy import func
+
 from . import device, integrations, ios
 from .database import SessionLocal
 from .models import Account, Creative, Event, Post, Setting, Task
+
+
+def _daily_limit(db):
+    s = db.query(Setting).filter(Setting.key == "daily_limit").first()
+    try:
+        return int(s.value) if s and s.value else 0
+    except (TypeError, ValueError):
+        return 0
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(__file__))
 UPLOAD_DIR = os.path.join(PROJECT_ROOT, "uploads")
@@ -146,6 +156,20 @@ def execute_task(db, task):
         if task.type == "post":
             cid = payload.get("creative_id")
             cr = db.get(Creative, cid) if cid else None
+            # Денний ліміт постів на акаунт (щоб не перестаратися й не ловити банів).
+            limit = _daily_limit(db)
+            if acc and limit:
+                start = datetime.combine(datetime.utcnow().date(), datetime.min.time())
+                todays = (db.query(func.count(Post.id))
+                          .filter(Post.account_id == acc.id, Post.posted_at >= start).scalar() or 0)
+                if todays >= limit:
+                    log.append(f"пропущено: денний ліміт {limit} постів вичерпано")
+                    task.status = "done"
+                    task.result = json.dumps({"mode": "skipped", "log": log}, ensure_ascii=False)
+                    db.add(Event(entity_type="task", entity_id=task.id, level="info",
+                                 message=f"Задачу #{task.id} пропущено (денний ліміт {limit})"))
+                    db.commit()
+                    return "done"
             posted_url = None
             mode_label = "sim"
             if acc and acc.connection_mode == "api":

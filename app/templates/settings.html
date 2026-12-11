@@ -83,7 +83,9 @@
   <table class="kv">
     <tr><td>База даних</td><td class="dim">{{ db_url }}</td></tr>
     <tr><td>Тека завантажень</td><td class="dim">{{ upload_dir }}</td></tr>
-    <tr><td>Версія</td><td>0.3 · Етап 0–2</td></tr>
+    <tr><td>Версія</td><td>0.4</td></tr>
   </table>
+  <form method="post" action="/settings/backup" style="margin-top:12px"><button class="btn">💾 Зробити бекап БД</button></form>
+  <p class="hint">Копія бази зберігається в теку <code>backups/</code>. Роби перед великими змінами/тестами.</p>
 </div>
 {% endblock %}

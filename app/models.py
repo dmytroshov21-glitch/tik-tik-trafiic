@@ -37,6 +37,16 @@ POST_STATUSES = ["scheduled", "posted", "failed", "removed"]
 OFFER_VERTICALS = ["dating", "crypto", "nutra", "gambling", "apps", "finance", "other"]
 
 
+class User(Base):
+    """Користувач застосунку (вхід у систему)."""
+    __tablename__ = "users"
+    id = Column(Integer, primary_key=True)
+    email = Column(String, unique=True, nullable=False)
+    password_hash = Column(String, nullable=False)
+    role = Column(String, default="admin")  # admin | user
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
 class Group(Base):
     """Група акаунтів — щоб запускати сценарій/постинг одразу на багатьох (ферма)."""
     __tablename__ = "groups"

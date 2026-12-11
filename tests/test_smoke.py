@@ -14,6 +14,8 @@ from app.main import app  # noqa: E402
 from app.models import Account  # noqa: E402
 
 client = TestClient(app)
+# Перший користувач = адмін; TestClient зберігає cookie сесії для наступних запитів.
+client.post("/register", data={"email": "smoke@test.local", "password": "secret1"})
 
 PAGES = [
     "/", "/accounts", "/emulators", "/farm", "/wall", "/proxies", "/creatives",

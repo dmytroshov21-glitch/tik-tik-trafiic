@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ 'Реєстрація' if mode=='register' else 'Вхід' }} — Арбітраж органіки</title>
+<link rel="stylesheet" href="/static/style.css">
+<style>
+body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}
+.auth-card{width:360px;max-width:92vw;background:var(--panel);border:1px solid var(--line);
+  border-radius:18px;padding:28px}
+.auth-logo{display:flex;align-items:center;gap:10px;margin-bottom:6px}
+.auth-logo .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#6d7cff,#a855f7);
+  display:flex;align-items:center;justify-content:center;font-weight:700;color:#fff}
+.auth-card h1{font-size:20px;margin:14px 0 2px}
+.auth-card .sub{margin:0 0 16px}
+.auth-card form{display:flex;flex-direction:column;gap:10px}
+.auth-card input{width:100%;box-sizing:border-box}
+.auth-card button{width:100%;margin-top:4px}
+.auth-err{background:rgba(242,109,107,.16);color:#f58a89;padding:8px 12px;border-radius:10px;font-size:13px;margin-bottom:10px}
+.auth-alt{margin-top:14px;font-size:13px;color:var(--dim);text-align:center}
+</style>
+</head>
+<body>
+<div class="auth-card">
+  <div class="auth-logo"><span class="logo">AO</span><b>Арбітраж органіки</b></div>
+  {% if mode=='register' %}
+    <h1>{{ 'Створити адміністратора' if first else 'Реєстрація' }}</h1>
+    <p class="sub">{{ 'Перший акаунт — головний адміністратор.' if first else 'Створи акаунт для входу.' }}</p>
+  {% else %}
+    <h1>Вхід</h1>
+    <p class="sub">Увійди, щоб керувати фермою.</p>
+  {% endif %}
+
+  {% if error %}<div class="auth-err">{{ error }}</div>{% endif %}
+
+  <form method="post" action="/{{ 'register' if mode=='register' else 'login' }}">
+    <input name="email" type="email" placeholder="email" required autofocus>
+    <input name="password" type="password" placeholder="пароль{{ ' (від 6 символів)' if mode=='register' else '' }}" required>
+    <button type="submit">{{ 'Зареєструватися' if mode=='register' else 'Увійти' }}</button>
+  </form>
+
+  {% if mode=='register' and not first %}
+    <div class="auth-alt">Вже є акаунт? <a href="/login">Увійти</a></div>
+  {% elif mode=='login' %}
+    <div class="auth-alt">Немає акаунта? <a href="/register">Реєстрація</a></div>
+  {% endif %}
+</div>
+</body>
+</html>
