@@ -13,11 +13,12 @@ from datetime import date, datetime
 from typing import List
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import (
     ai,
@@ -32,7 +33,7 @@ from . import (
     runner,
     skills,
 )
-from .database import Base, engine, get_db
+from .database import Base, SessionLocal, engine, get_db
 from .models import (
     ACCOUNT_STATUSES,
     CLOUD_PROVIDERS,
@@ -167,6 +168,58 @@ templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
 # Фоновий планувальник (виконує задачі за розкладом, коли ввімкнено автозапуск)
 runner.start_scheduler()
 _seed_wiki()
+
+
+def _wants_html(request):
+    return "text/html" in (request.headers.get("accept") or "")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exc(request: Request, exc: StarletteHTTPException):
+    if exc.status_code == 404 and _wants_html(request):
+        return templates.TemplateResponse(
+            "error.html", {"request": request, "code": 404,
+                           "message": "Сторінку не знайдено"}, status_code=404)
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exc(request: Request, exc: Exception):
+    try:
+        db = SessionLocal()
+        db.add(Event(entity_type="system", level="error",
+                     message=f"Помилка: {type(exc).__name__}: {str(exc)[:200]}"))
+        db.commit()
+        db.close()
+    except Exception:
+        pass
+    if _wants_html(request):
+        return templates.TemplateResponse(
+            "error.html", {"request": request, "code": 500,
+                           "message": "Сталася помилка — її записано в журнал подій. Спробуй ще раз."},
+            status_code=500)
+    return JSONResponse({"detail": "internal error"}, status_code=500)
+
+
+@app.get("/health")
+def health(db: Session = Depends(get_db)):
+    """Самоперевірка для тестів: що працює, що налаштовано."""
+    try:
+        db.query(func.count(Account.id)).scalar()
+        db_ok = True
+    except Exception:
+        db_ok = False
+    return {
+        "ok": db_ok,
+        "db": str(engine.url).split("://")[0],
+        "adb": device.adb_available(),
+        "ios": ios.adb_available(),
+        "ffmpeg": content_engine.ffmpeg_available(),
+        "llm_provider": _llm(db)[0],
+        "scheduler": getattr(runner, "_started", False),
+        "accounts": db.query(func.count(Account.id)).scalar() or 0,
+        "devices": db.query(func.count(Emulator.id)).scalar() or 0,
+    }
 
 
 def _int(v):

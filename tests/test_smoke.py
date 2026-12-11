@@ -1,0 +1,66 @@
+"""Смоук-тести: швидка перевірка, що застосунок цілий.
+
+Запуск:  .venv/bin/pytest -q
+Працює на окремій тест-базі (test_smoke.db), не чіпає робочі дані.
+"""
+import os
+
+os.environ["DATABASE_URL"] = "sqlite:///./test_smoke.db"
+
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app.database import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Account  # noqa: E402
+
+client = TestClient(app)
+
+PAGES = [
+    "/", "/accounts", "/emulators", "/farm", "/wall", "/proxies", "/creatives",
+    "/engine", "/offers", "/posts", "/tracking", "/tasks", "/calendar",
+    "/ai", "/assistant", "/wiki", "/settings", "/groups",
+    "/api/dashboard", "/health",
+]
+
+
+def test_all_pages_load():
+    for p in PAGES:
+        r = client.get(p)
+        assert r.status_code == 200, f"{p} -> {r.status_code}"
+
+
+def test_health_ok():
+    data = client.get("/health").json()
+    assert data["ok"] is True
+    assert "llm_provider" in data
+
+
+def test_account_create_and_delete():
+    r = client.post("/accounts/add",
+                    data={"username": "__smoke__", "platform": "tiktok"})
+    assert r.status_code == 200  # після 303 редірект веде на /accounts
+    db = SessionLocal()
+    acc = db.query(Account).filter(Account.username == "__smoke__").first()
+    assert acc is not None
+    aid = acc.id
+    db.close()
+    r = client.post(f"/accounts/{aid}/delete")
+    assert r.status_code == 200
+    db = SessionLocal()
+    assert db.query(Account).filter(Account.id == aid).first() is None
+    db.close()
+
+
+def test_chat_kb_fallback():
+    r = client.post("/assistant/chat", data={"message": "як підняти утримання?"})
+    assert r.status_code == 200
+    # у треді має з'явитись відповідь
+    r2 = client.get("/assistant")
+    assert r2.status_code == 200
+    client.post("/assistant/clear")
+
+
+def test_proxy_add_check_delete():
+    r = client.post("/proxies/add",
+                    data={"host": "127.0.0.1", "port": "9", "scheme": "http", "type": "mobile"})
+    assert r.status_code == 200

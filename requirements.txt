@@ -6,3 +6,7 @@ python-multipart
 
 # Десктоп-режим (програма у вікні). Для веб-режиму не обов'язково.
 pywebview
+
+# Тести (dev): .venv/bin/pytest -q
+pytest
+httpx

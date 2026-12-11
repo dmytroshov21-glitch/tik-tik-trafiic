@@ -31,3 +31,6 @@ docker/redroid-compose.yml
 
 # Згенерований QR
 qr-arbitrage.png
+
+# Тест-база
+test_smoke.db*
