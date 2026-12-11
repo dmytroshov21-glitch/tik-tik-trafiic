@@ -30,6 +30,7 @@ from . import (
     ios,
     legit,
     models,
+    paths,
     proxy_check,
     rag,
     runner,
@@ -196,9 +197,10 @@ def _seed_wiki():
     except Exception:
         pass
 
-BASE_DIR = os.path.dirname(__file__)
+BASE_DIR = os.path.dirname(__file__)              # код (шаблони/статика) — у бандлі
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
-UPLOAD_DIR = os.path.join(PROJECT_ROOT, "uploads")
+DATA_DIR = paths.data_dir()                       # дані (БД/завантаження/бекапи) — стабільно
+UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 app = FastAPI(title="Платформа арбітражу органіки — ядро")
@@ -1288,8 +1290,8 @@ def settings_save(
 def settings_backup(request: Request, db: Session = Depends(get_db)):
     url = str(engine.url)
     if url.startswith("sqlite"):
-        src = os.path.join(PROJECT_ROOT, "arbitrage.db")
-        bdir = os.path.join(PROJECT_ROOT, "backups")
+        src = os.path.join(DATA_DIR, "arbitrage.db")
+        bdir = os.path.join(DATA_DIR, "backups")
         os.makedirs(bdir, exist_ok=True)
         dst = os.path.join(bdir, f"arbitrage-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}.db")
         if os.path.exists(src):
@@ -1769,7 +1771,7 @@ def tracking_page(request: Request, db: Session = Depends(get_db)):
 
 
 # ---------------------- DOCKER-ФЕРМА (redroid) ----------------------
-DOCKER_DIR = os.path.join(PROJECT_ROOT, "docker")
+DOCKER_DIR = os.path.join(DATA_DIR, "docker")
 
 
 def _compose_text(count, base_port=5555):

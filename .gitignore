@@ -37,3 +37,8 @@ test_smoke.db*
 
 # Бекапи БД
 backups/
+
+# Артефакти PyInstaller
+build/
+dist/
+*.spec

@@ -10,8 +10,11 @@ from fastapi import Request
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+from . import paths
+
 # Напр. для Postgres: postgresql+psycopg2://user:pass@localhost:5432/arbitrage
-DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./arbitrage.db")
+DATABASE_URL = os.environ.get("DATABASE_URL") or (
+    "sqlite:///" + os.path.join(paths.data_dir(), "arbitrage.db"))
 
 _is_sqlite = DATABASE_URL.startswith("sqlite")
 # timeout — скільки чекати на зняття блокування замість негайної помилки.

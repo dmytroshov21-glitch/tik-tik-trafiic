@@ -75,11 +75,17 @@ def start_server(host=HOST, port=PORT, wait=True):
 
 
 def main():
+    import sys
     _enable_autorun()
+    # Серверний режим (без вікна): для веб-доступу або перевірки збірки.
+    server_only = "--server" in sys.argv or os.environ.get("AO_NO_WINDOW") == "1"
     port = _free_port()
     start_server(port=port)
     url = f"http://{HOST}:{port}"
-    print(f"Застосунок запущено: {url}")
+    print(f"Застосунок запущено: {url}", flush=True)
+    if server_only:
+        while True:
+            time.sleep(3600)
     try:
         import webview
     except ImportError:
