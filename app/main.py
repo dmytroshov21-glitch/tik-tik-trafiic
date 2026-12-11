@@ -288,24 +288,27 @@ async def _auth_gate(request: Request, call_next):
 
 @app.get("/register")
 def register_page(request: Request, db: Session = Depends(get_db)):
-    first = (db.query(func.count(User.id)).scalar() or 0) == 0
+    # Публічна реєстрація — лише для першого (адміністратора). Далі закрита.
+    if (db.query(func.count(User.id)).scalar() or 0) > 0:
+        return RedirectResponse("/login", status_code=303)
     return templates.TemplateResponse(request, "login.html",
-                                      {"mode": "register", "first": first, "error": None})
+                                      {"mode": "register", "first": True, "error": None})
 
 
 @app.post("/register")
 def register_do(request: Request, db: Session = Depends(get_db),
                 email: str = Form(...), password: str = Form(...)):
+    # Після створення адміна публічна реєстрація закрита — акаунти створює адмін.
+    if (db.query(func.count(User.id)).scalar() or 0) > 0:
+        return templates.TemplateResponse(request, "login.html",
+                                          {"mode": "login", "first": False,
+                                           "error": "Реєстрація закрита. Акаунт створює адміністратор."})
     email = email.strip().lower()
     if not email or len(password) < 6:
         return templates.TemplateResponse(request, "login.html",
                                           {"mode": "register", "first": True,
                                            "error": "Email і пароль від 6 символів."})
-    if db.query(User).filter(User.email == email).first():
-        return templates.TemplateResponse(request, "login.html",
-                                          {"mode": "register", "first": False,
-                                           "error": "Такий email уже є."})
-    role = "admin" if (db.query(func.count(User.id)).scalar() or 0) == 0 else "user"
+    role = "admin"
     u = User(email=email, password_hash=auth.hash_password(password), role=role)
     db.add(u)
     db.commit()
@@ -356,6 +359,46 @@ def logout(db: Session = Depends(get_db)):
     resp = RedirectResponse("/login", status_code=303)
     resp.delete_cookie(auth.COOKIE)
     return resp
+
+
+def _is_admin(request):
+    return getattr(request.state, "user_role", None) == "admin"
+
+
+@app.get("/users")
+def users_page(request: Request, db: Session = Depends(get_db)):
+    if not _is_admin(request):
+        return RedirectResponse("/", status_code=303)
+    users = db.query(User).order_by(User.id).all()
+    return render(request, "users.html", db, active="users", users=users,
+                  me=getattr(request.state, "user_email", None))
+
+
+@app.post("/users/add")
+def users_add(request: Request, db: Session = Depends(get_db),
+              email: str = Form(...), password: str = Form(...), role: str = Form("user")):
+    if not _is_admin(request):
+        return RedirectResponse("/", status_code=303)
+    email = email.strip().lower()
+    if email and len(password) >= 6 and not db.query(User).filter(User.email == email).first():
+        db.add(User(email=email, password_hash=auth.hash_password(password),
+                    role=("admin" if role == "admin" else "user")))
+        db.add(Event(entity_type="system", level="info", message=f"Створено користувача {email}"))
+        db.commit()
+    return RedirectResponse("/users", status_code=303)
+
+
+@app.post("/users/{uid}/delete")
+def users_delete(uid: int, request: Request, db: Session = Depends(get_db)):
+    if not _is_admin(request):
+        return RedirectResponse("/", status_code=303)
+    u = db.get(User, uid)
+    if u and u.email != getattr(request.state, "user_email", None):
+        admins = db.query(func.count(User.id)).filter(User.role == "admin").scalar() or 0
+        if not (u.role == "admin" and admins <= 1):  # не видаляти останнього адміна
+            db.delete(u)
+            db.commit()
+    return RedirectResponse("/users", status_code=303)
 
 
 @app.get("/health")

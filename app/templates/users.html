@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Користувачі{% endblock %}
+{% block content %}
+<h1>Користувачі <span class="count">{{ users|length }}</span></h1>
+<p class="sub">Створюй акаунти для клієнтів і команди. Кожен користувач бачить лише свої дані та має власні ключі.</p>
+
+<details class="addform" open>
+  <summary>+ Додати користувача</summary>
+  <form method="post" action="/users/add" class="form">
+    <label>Email<input name="email" type="email" required placeholder="client@example.com"></label>
+    <label>Пароль (від 6 символів)<input name="password" type="password" required></label>
+    <label>Роль<select name="role"><option value="user">user (клієнт)</option><option value="admin">admin</option></select></label>
+    <button type="submit">Створити</button>
+  </form>
+</details>
+
+<div class="tablewrap"><table>
+  <thead><tr><th>#</th><th>Email</th><th>Роль</th><th>Створено</th><th></th></tr></thead>
+  <tbody>
+  {% for u in users %}
+  <tr>
+    <td class="dim">{{ u.id }}</td>
+    <td>{{ u.email }}{% if u.email == me %} <span class="dim">(ви)</span>{% endif %}</td>
+    <td><span class="badge dot {{ 'e-online' if u.role=='admin' else '' }}">{{ u.role }}</span></td>
+    <td class="dim">{{ u.created_at.strftime('%d.%m.%Y') if u.created_at else '' }}</td>
+    <td>{% if u.email != me %}<form method="post" action="/users/{{ u.id }}/delete" onsubmit="return confirm('Видалити користувача {{ u.email }}?')"><button class="del">×</button></form>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="hint">Видалення користувача не стирає його дані (вони лишаються без власника). Останнього адміністратора видалити не можна.</p>
+{% endblock %}

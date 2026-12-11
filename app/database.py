@@ -16,6 +16,12 @@ from . import paths
 DATABASE_URL = os.environ.get("DATABASE_URL") or (
     "sqlite:///" + os.path.join(paths.data_dir(), "arbitrage.db"))
 
+# Render/Heroku дають URL у форматі postgres:// — SQLAlchemy хоче postgresql+psycopg2://.
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg2://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
+
 _is_sqlite = DATABASE_URL.startswith("sqlite")
 # timeout — скільки чекати на зняття блокування замість негайної помилки.
 connect_args = {"check_same_thread": False, "timeout": 30} if _is_sqlite else {}
