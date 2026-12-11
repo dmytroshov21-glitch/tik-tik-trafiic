@@ -35,6 +35,7 @@ from . import (
 from .database import Base, engine, get_db
 from .models import (
     ACCOUNT_STATUSES,
+    CLOUD_PROVIDERS,
     CONNECTION_MODES,
     CREATIVE_STATUSES,
     EMULATOR_TYPES,
@@ -72,6 +73,8 @@ def _ensure_schema():
         ecols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(emulators)").fetchall()]
         if "os" not in ecols:
             conn.exec_driver_sql("ALTER TABLE emulators ADD COLUMN os VARCHAR DEFAULT 'android'")
+        if "provider" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE emulators ADD COLUMN provider VARCHAR DEFAULT 'manual'")
         vcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(events)").fetchall()]
         for col, ddl in (("action", "VARCHAR"), ("undoable", "INTEGER DEFAULT 0"), ("undone", "INTEGER DEFAULT 0")):
             if col not in vcols:
@@ -189,6 +192,7 @@ def render(request, name, db, **ctx):
         "request": request,
         "platforms": PLATFORMS,
         "connection_modes": CONNECTION_MODES,
+        "cloud_providers": CLOUD_PROVIDERS,
         "account_statuses": ACCOUNT_STATUSES,
         "warmup_stages": WARMUP_STAGES,
         "emulator_types": EMULATOR_TYPES,
@@ -1614,6 +1618,93 @@ def emulators_scan(request: Request, db: Session = Depends(get_db)):
                  message=f"Сканування пристроїв: знайдено {len(found)}, додано {added}"))
     db.commit()
     return RedirectResponse(request.headers.get("referer", "/emulators"), status_code=303)
+
+
+# ---------------------- КОНЕКТОР ПРИСТРОЇВ / СТІНА ЕКРАНІВ ----------------------
+def _emu_backend(emu):
+    return ios if (emu and (emu.os or "android") == "ios") else device
+
+
+@app.post("/emulators/add_cloud")
+def emulator_add_cloud(request: Request, db: Session = Depends(get_db),
+                       name: str = Form(""), provider: str = Form("manual"),
+                       endpoint: str = Form(""), os_type: str = Form("android")):
+    ep = (endpoint or "").strip()
+    e = Emulator(name=(name or ep or "Пристрій"), os=os_type or "android",
+                 type=provider or "cloud", provider=provider or "manual",
+                 adb_serial=ep or None, status="offline")
+    db.add(e)
+    db.flush()
+    be = _emu_backend(e)
+    if ep and be.adb_available() and ":" in ep:
+        be.connect(ep)
+        e.status = "online" if be.is_connected(ep) else "offline"
+    db.add(Event(entity_type="emulator", entity_id=e.id, level="info",
+                 message=f"Додано пристрій {e.name} ({provider})"))
+    db.commit()
+    return RedirectResponse("/wall", status_code=303)
+
+
+@app.post("/emulators/{eid}/connect")
+def emulator_connect(eid: int, request: Request, db: Session = Depends(get_db)):
+    e = db.get(Emulator, eid)
+    be = _emu_backend(e)
+    if e and e.adb_serial and be.adb_available():
+        if (e.os or "android") != "ios" and ":" in e.adb_serial:
+            be.connect(e.adb_serial)
+        e.status = "online" if be.is_connected(e.adb_serial) else "offline"
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/wall"), status_code=303)
+
+
+@app.get("/emulators/{eid}/screen.png")
+def emulator_screen(eid: int, db: Session = Depends(get_db)):
+    e = db.get(Emulator, eid)
+    be = _emu_backend(e)
+    if not e or not e.adb_serial or not be.adb_available():
+        raise HTTPException(status_code=503, detail="no device")
+    img = be.screencap(e.adb_serial)
+    if not img:
+        raise HTTPException(status_code=503, detail="no frame")
+    return Response(content=img, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/emulators/{eid}/bind")
+def emulator_bind(eid: int, request: Request, db: Session = Depends(get_db),
+                  account_id: str = Form(...), proxy_id: str = Form("")):
+    e = db.get(Emulator, eid)
+    acc = db.get(Account, _int(account_id)) if _int(account_id) else None
+    if e and acc:
+        acc.emulator_id = eid
+        pid = _int(proxy_id)
+        if pid:
+            acc.proxy_id = pid
+            px = db.get(Proxy, pid)
+            if px:
+                px.status = "assigned"
+        db.add(Event(entity_type="account", entity_id=acc.id, level="info",
+                     message=f"{acc.username} прив'язано до пристрою {e.name}"))
+        db.commit()
+    return RedirectResponse(request.headers.get("referer", "/wall"), status_code=303)
+
+
+@app.get("/wall")
+def wall_page(request: Request, db: Session = Depends(get_db)):
+    emus = db.query(Emulator).order_by(Emulator.id.desc()).all()
+    rows = []
+    for e in emus:
+        be = _emu_backend(e)
+        connected = bool(e.adb_serial and be.adb_available()
+                         and e.adb_serial in be.list_devices())
+        rows.append({
+            "e": e, "connected": connected,
+            "accounts": db.query(Account).filter(Account.emulator_id == e.id).all(),
+        })
+    online = sum(1 for r in rows if r["connected"])
+    return render(request, "wall.html", db, active="wall", rows=rows, online=online,
+                  accounts=db.query(Account).order_by(Account.id.desc()).all(),
+                  proxies=db.query(Proxy).order_by(Proxy.id.desc()).all(),
+                  adb_ok=device.adb_available())
 
 
 # ---------------------- ГРУПИ АКАУНТІВ (пакетні дії) ----------------------

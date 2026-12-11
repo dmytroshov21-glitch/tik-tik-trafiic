@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Стіна пристроїв{% endblock %}
+{% block content %}
+<div class="phead" style="margin-bottom:8px">
+  <div><h1 style="margin:0">Стіна пристроїв <span class="count">{{ online }}/{{ rows|length }} онлайн</span></h1>
+    <p class="sub" style="margin:2px 0 0">Усі телефони наживо в одному вікні (як BlueStacks). Хмарні телефони — підключення по IP:порт, без кабелю.</p></div>
+  <form method="post" action="/emulators/scan"><button class="btn">⟳ Сканувати</button></form>
+</div>
+
+<div class="panel">
+  <h2>➕ Додати хмарний телефон / пристрій</h2>
+  <form method="post" action="/emulators/add_cloud" class="form">
+    <label>Назва<input name="name" placeholder="напр. GeeLark #1"></label>
+    <label>Провайдер<select name="provider">{% for p in cloud_providers %}<option>{{ p }}</option>{% endfor %}</select></label>
+    <label>ОС<select name="os_type"><option value="android">android</option><option value="ios">ios</option></select></label>
+    <label>Адреса ADB (IP:порт)<input name="endpoint" placeholder="напр. 192.168.1.50:5555 або 127.0.0.1:5555"></label>
+    <button type="submit">Додати й під'єднати</button>
+  </form>
+  <p class="hint">Хмарний телефон (GeeLark / VMOS / MoreLogin / Redfinger / Huawei CPH) дає <b>ADB-доступ по IP:порт</b> — вставляєш сюди, і пристрій з'являється на стіні. Локальні BlueStacks/LDPlayer — <code>127.0.0.1:5555</code> (далі +2 на кожен інстанс). Потрібен adb на машині.{% if not adb_ok %} <b>Зараз adb недоступний</b> — встанови platform-tools (див. Налаштування).{% endif %}</p>
+</div>
+
+{% if rows %}
+<div class="wall-grid">
+  {% for r in rows %}
+  <div class="wphone">
+    <div class="wscreen">
+      {% if r.connected %}
+        <img class="wlive" data-eid="{{ r.e.id }}" src="/emulators/{{ r.e.id }}/screen.png" alt="{{ r.e.name }}">
+      {% else %}
+        <div class="woff">
+          <div class="woff-name">{{ r.e.name }}</div>
+          <span class="badge e-offline">офлайн</span>
+          {% if r.e.adb_serial %}<form method="post" action="/emulators/{{ r.e.id }}/connect"><button class="mini">Під'єднати</button></form>{% else %}<span class="dim" style="font-size:11px">немає IP:порт</span>{% endif %}
+        </div>
+      {% endif %}
+    </div>
+    <div class="wmeta">
+      <div class="wname"><b>{{ r.e.name }}</b> {% if r.connected %}<span class="livedot"></span>{% endif %}</div>
+      <div class="dim" style="font-size:11px">{{ r.e.provider }}{% if r.e.adb_serial %} · {{ r.e.adb_serial }}{% endif %}</div>
+      <div class="wacc">{% for a in r.accounts %}<a class="chip" href="/accounts/{{ a.id }}">{{ a.username }}</a>{% else %}<span class="dim" style="font-size:11px">без акаунта</span>{% endfor %}</div>
+      <form method="post" action="/emulators/{{ r.e.id }}/bind" class="bindform">
+        <select name="account_id" required><option value="">акаунт…</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }}</option>{% endfor %}</select>
+        <select name="proxy_id"><option value="">проксі…</option>{% for p in proxies %}<option value="{{ p.id }}">{{ p.host }}:{{ p.port or '' }}</option>{% endfor %}</select>
+        <button class="mini">прив'язати</button>
+      </form>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<p class="empty">Пристроїв ще немає — додай хмарний телефон вище або натисни «Сканувати».</p>
+{% endif %}
+
+<style>
+.wall-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:16px;margin-top:8px}
+.wphone{background:var(--panel-2);border:1px solid var(--line-2);border-radius:16px;overflow:hidden}
+.wscreen{aspect-ratio:9/16;background:#05060a;display:flex;align-items:center;justify-content:center}
+.wlive{width:100%;height:100%;object-fit:cover;display:block}
+.woff{display:flex;flex-direction:column;align-items:center;gap:8px;color:var(--dim);text-align:center;padding:10px}
+.woff-name{font-weight:600;color:var(--text)}
+.wmeta{padding:10px}
+.wname{display:flex;align-items:center;gap:6px}
+.wacc{margin:6px 0;display:flex;flex-wrap:wrap;gap:4px}
+.bindform{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}
+.bindform select{min-width:0;flex:1;font-size:12px;padding:4px 6px}
+</style>
+<script>
+setInterval(function(){
+  document.querySelectorAll('.wlive').forEach(function(img){
+    img.src = '/emulators/' + img.dataset.eid + '/screen.png?t=' + Date.now();
+  });
+}, 1300);
+</script>
+{% endblock %}

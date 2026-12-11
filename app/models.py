@@ -27,6 +27,9 @@ WARMUP_STAGES = ["none", "day1", "day2", "day3", "ready"]
 OS_TYPES = ["android", "ios"]
 EMULATOR_TYPES = ["LDPlayer", "MEmu", "redroid", "BlueStacks", "Genymotion",
                   "iPhone Simulator", "Real iPhone"]
+# Звідки пристрій: локальний емулятор, своя Docker-ферма чи хмарний провайдер.
+CLOUD_PROVIDERS = ["manual", "local", "redroid", "geelark", "vmos",
+                   "morelogin", "redfinger", "huawei-cph"]
 PROXY_TYPES = ["mobile", "residential", "datacenter"]
 PROXY_HEALTH = ["ok", "slow", "dead", "unknown"]
 CREATIVE_STATUSES = ["raw", "clipped", "unique", "ready", "used"]
@@ -63,8 +66,9 @@ class Emulator(Base):
     name = Column(String, nullable=False)
     os = Column(String, default="android")  # android | ios
     type = Column(String, default="LDPlayer")
+    provider = Column(String, default="manual")  # manual|local|redroid|geelark|vmos|…
     machine_id = Column(Integer, ForeignKey("machines.id"))
-    adb_serial = Column(String)  # Android: 127.0.0.1:5555 · iOS: UDID симулятора/пристрою
+    adb_serial = Column(String)  # Android: 127.0.0.1:5555 / ip:port · iOS: UDID
     status = Column(String, default="offline")  # online/offline/running
     running = Column(Integer, default=0)  # 0/1 як прапорець
     created_at = Column(DateTime, default=datetime.utcnow)
