@@ -1,52 +1,59 @@
 {% extends "base.html" %}
 {% block title %}AI-асистент{% endblock %}
 {% block content %}
-<h1>AI-асистент <span class="count">LLM + RAG</span></h1>
-<p class="sub">Нейромережа: <b>{{ provider_label }}</b> · база знань Wiki ({{ wiki_count }} статей) + живі дані платформи. Паролі/обхід банів — поза межами.</p>
-
-{% if not has_key %}
-<div class="setup-help" style="margin-bottom:12px"><b>Увімкни нейромережу</b> у <a href="/settings">Налаштуваннях</a>: або Anthropic API-ключ, або локальна Ollama. Пошук по Wiki (RAG) працює й без неї — нижче видно знайдені джерела.</div>
-{% endif %}
-
-<div class="panel">
-  <h2>Запитати</h2>
-  <form method="post" action="/assistant/ask" class="form">
-    <label class="wide">Питання<input name="question" required placeholder="напр. як підняти утримання на Shorts?"></label>
-    <button type="submit">Запитати</button>
-  </form>
+<div class="phead" style="margin-bottom:8px">
+  <div><h1 style="margin:0">AI-асистент <span class="count">чат</span></h1>
+    <p class="sub" style="margin:2px 0 0">Нейромережа: <b>{{ provider_label }}</b> · база знань Wiki ({{ wiki_count }}) + дані платформи</p></div>
+  {% if history %}<form method="post" action="/assistant/clear"><button class="del">Очистити чат</button></form>{% endif %}
 </div>
 
-<div class="panel">
-  <h2>Skills — готові дії</h2>
+{% if not live %}
+<div class="setup-help" style="margin-bottom:12px">Зараз відповідаю <b>з бази знань</b> (працює без ключів). Для вільного діалогу увімкни локальну <b>Ollama</b> (безкоштовно) або Anthropic-ключ у <a href="/settings">Налаштуваннях</a>.</div>
+{% endif %}
+
+<div class="chat" id="chat">
+  {% if history %}
+    {% for m in history %}
+    <div class="msg {{ 'me' if m.role=='user' else 'ai' }}">
+      <div class="bubble">{{ m.content }}</div>
+    </div>
+    {% endfor %}
+  {% else %}
+    <div class="empty" style="padding:30px 10px">Привіт! Напиши питання — допоможу з контентом, налаштуванням акаунтів, проксі, трендами. Нижче є й готові дії (Skills).</div>
+  {% endif %}
+  <div id="end"></div>
+</div>
+
+<form method="post" action="/assistant/chat" class="chatbar">
+  <input name="message" required autocomplete="off" placeholder="Напиши повідомлення…" autofocus>
+  <button type="submit">Надіслати</button>
+</form>
+
+<details class="addform" style="margin-top:16px">
+  <summary>⚙ Готові дії (Skills)</summary>
   <form method="post" action="/assistant/skill" class="form">
     <label>Скіл
       <select name="skill">
         {% for key, sk in skills.items() %}<option value="{{ key }}">{{ sk.title }} — {{ sk.desc }}</option>{% endfor %}
       </select>
     </label>
-    <label>Акаунт (для скілів рівня акаунта)
-      <select name="account_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }} ({{ a.platform }})</option>{% endfor %}</select>
-    </label>
-    <label>Ніша (опційно)<input name="niche" placeholder="напр. геймінг"></label>
+    <label>Акаунт<select name="account_id"><option value="">—</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }} ({{ a.platform }})</option>{% endfor %}</select></label>
+    <label>Ніша<input name="niche" placeholder="напр. геймінг"></label>
     <button type="submit">Запустити скіл</button>
   </form>
-</div>
+</details>
 
-{% if used %}
-<div class="panel">
-  <h2>Результат</h2>
-  <p class="dim">{{ used }}</p>
-  {% if error %}
-    <div class="setup-help">{{ 'Додай API-ключ у Налаштуваннях.' if error=='no_key' else ('Помилка: ' ~ error) }}</div>
-  {% elif answer %}
-    <div style="white-space:pre-wrap;line-height:1.6">{{ answer }}</div>
-  {% endif %}
-  {% if sources %}
-  <h3>Джерела (RAG)</h3>
-  <div class="chips">
-    {% for s in sources %}<a class="chip" href="/wiki">[{{ s.n }}] {{ s.title }} <span class="dim">· {{ s.score }}</span></a>{% endfor %}
-  </div>
-  {% endif %}
-</div>
-{% endif %}
+<style>
+.chat{display:flex;flex-direction:column;gap:10px;background:var(--panel-2);border:1px solid var(--line-2);border-radius:14px;padding:16px;min-height:280px;max-height:60vh;overflow-y:auto}
+.msg{display:flex}
+.msg.me{justify-content:flex-end}
+.msg .bubble{max-width:78%;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.5;font-size:14px}
+.msg.me .bubble{background:var(--accent);color:#fff;border-bottom-right-radius:4px}
+.msg.ai .bubble{background:var(--panel-3);color:var(--text);border-bottom-left-radius:4px}
+.chatbar{display:flex;gap:10px;margin-top:12px}
+.chatbar input{flex:1}
+</style>
+<script>
+(function(){ var c=document.getElementById('chat'); if(c) c.scrollTop=c.scrollHeight; })();
+</script>
 {% endblock %}

@@ -93,8 +93,8 @@ td.r{text-align:right}
 
 /* ---------- Пілюлі / бейджі ---------- */
 .badge{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:20px;font-size:11px;
-  font-weight:500;background:var(--panel-3);color:var(--dim);line-height:1.4}
-.badge.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  font-weight:500;background:var(--panel-3);color:var(--dim);line-height:1.4;white-space:nowrap;width:auto;height:auto}
+.badge.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:0 0 auto}
 .s-active,.e-online,.e-running,.c-ready,.p-posted,.h-ok{background:rgba(52,211,153,.16);color:#4ade80}
 .s-warming,.c-clipped,.c-unique,.p-scheduled,.h-slow,.l-warning{background:rgba(246,195,67,.16);color:#f6c343}
 .s-banned,.s-checkpoint,.e-offline,.p-failed,.h-dead,.l-error{background:rgba(242,109,107,.16);color:#f58a89}
@@ -158,7 +158,7 @@ form{margin:0}
   background:#05070b;border-radius:0 0 13px 13px;z-index:3}
 .statusbar{display:flex;justify-content:space-between;padding:8px 15px 5px;font-size:10px;color:var(--dim);
   text-transform:uppercase;letter-spacing:.04em}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
+.dot:not(.badge){width:8px;height:8px;border-radius:50%;background:var(--dim);display:inline-block;flex:0 0 auto}
 .dot.d-active{background:#34d399;box-shadow:0 0 8px #34d39988}.dot.d-warming{background:#f6c343}
 .dot.d-banned,.dot.d-checkpoint{background:#f26d6b}.dot.d-new{background:#6d7cff}
 .scr-body{display:flex;flex-direction:column;align-items:center;gap:6px;padding:16px 10px}

@@ -44,6 +44,7 @@ from .models import (
     PROXY_TYPES,
     WARMUP_STAGES,
     Account,
+    ChatMessage,
     Creative,
     Emulator,
     Event,
@@ -1718,17 +1719,39 @@ def _assistant_ctx(db, **extra):
     return render_assistant(db, **extra)
 
 
-def render_assistant(db, request, answer=None, sources=None, used=None, error=None):
+def _llm_live(db):
+    """(Провайдер готовий відповідати наживо?, людська назва режиму)."""
     provider, cred, model = _llm(db)
     if provider == "ollama":
-        ready, provider_label = True, f"Локальна Ollama · {model}"
-    else:
-        ready, provider_label = bool(cred), "Anthropic API"
+        st = ai.ollama_status(cred)
+        return st.get("ok", False), f"Локальна Ollama · {model}" + ("" if st.get("ok") else " (не запущена)")
+    return bool(cred), "Anthropic API" + ("" if cred else " (без ключа)")
+
+
+def _kb_answer(question, hits):
+    """Відповідь без LLM — із бази знань (працює без ключів і без Ollama)."""
+    if not hits:
+        return ("Поки не маю відповіді в базі знань. Додай статтю в розділі «Wiki» "
+                "або увімкни нейромережу (локальна Ollama — безкоштовно) у Налаштуваннях "
+                "для вільного діалогу.")
+    parts = ["Ось що знайшов у базі знань:"]
+    for h in hits[:2]:
+        a = h["article"]
+        parts.append(f"\n● {a.title}\n{(a.content or '').strip()[:600]}")
+    parts.append("\n\n(Це відповідь із бази знань. Для живого діалогу увімкни локальну "
+                 "Ollama у Налаштуваннях — безкоштовно, без API-ключа.)")
+    return "\n".join(parts)
+
+
+def render_assistant(db, request, used=None, error=None):
+    live, provider_label = _llm_live(db)
+    history = db.query(ChatMessage).order_by(ChatMessage.ts).all()
     return render(request, "assistant.html", db, active="assistant",
-                  has_key=ready, provider_label=provider_label, skills=skills.SKILLS,
+                  live=live, provider_label=provider_label, skills=skills.SKILLS,
+                  history=history,
                   accounts=db.query(Account).order_by(Account.id.desc()).all(),
                   wiki_count=db.query(func.count(WikiArticle.id)).scalar() or 0,
-                  answer=answer, sources=sources, used=used, error=error)
+                  used=used, error=error)
 
 
 @app.get("/assistant")
@@ -1736,20 +1759,37 @@ def assistant_page(request: Request, db: Session = Depends(get_db)):
     return render_assistant(db, request)
 
 
-@app.post("/assistant/ask")
-def assistant_ask(request: Request, db: Session = Depends(get_db), question: str = Form(...)):
-    articles = db.query(WikiArticle).all()
-    hits = rag.retrieve(articles, question, k=4)
-    ctx, sources = rag.build_context(hits, _app_snapshot(db))
-    user = f"Контекст:\n{ctx}\n\nПитання: {question}"
-    provider, cred, model = _llm(db)
-    res = ai.complete(provider, cred, model, skills.SYSTEM_BASE, user) if cred else {"ok": False, "error": "no_key"}
-    answer = res.get("text") if res.get("ok") else None
-    error = None if res.get("ok") else res.get("error")
-    db.add(Event(entity_type="system", level="info", message=f"Асистент: питання «{question[:50]}»"))
+@app.post("/assistant/chat")
+def assistant_chat(request: Request, db: Session = Depends(get_db), message: str = Form(...)):
+    msg = (message or "").strip()
+    if not msg:
+        return RedirectResponse("/assistant", status_code=303)
+    db.add(ChatMessage(role="user", content=msg))
     db.commit()
-    return render_assistant(db, request, answer=answer, sources=sources,
-                            used=f"Питання: {question}", error=error)
+    articles = db.query(WikiArticle).all()
+    hits = rag.retrieve(articles, msg, k=4)
+    live, _ = _llm_live(db)
+    if live:
+        provider, cred, model = _llm(db)
+        ctx, _src = rag.build_context(hits, _app_snapshot(db))
+        recent = db.query(ChatMessage).order_by(ChatMessage.ts.desc()).limit(8).all()[::-1]
+        convo = "\n".join(f"{m.role}: {m.content}" for m in recent[:-1])
+        user = f"Контекст:\n{ctx}\n\nПопередній діалог:\n{convo}\n\nПитання: {msg}"
+        res = ai.complete(provider, cred, model, skills.SYSTEM_BASE, user)
+        answer = res.get("text") if res.get("ok") else (
+            f"[не вдалося звернутись до нейромережі: {res.get('error')}]\n\n" + _kb_answer(msg, hits))
+    else:
+        answer = _kb_answer(msg, hits)
+    db.add(ChatMessage(role="assistant", content=answer))
+    db.commit()
+    return RedirectResponse("/assistant#end", status_code=303)
+
+
+@app.post("/assistant/clear")
+def assistant_clear(db: Session = Depends(get_db)):
+    db.query(ChatMessage).delete()
+    db.commit()
+    return RedirectResponse("/assistant", status_code=303)
 
 
 @app.post("/assistant/skill")
@@ -1758,7 +1798,7 @@ def assistant_skill(request: Request, db: Session = Depends(get_db),
                     niche: str = Form("")):
     sk = skills.get(skill)
     if not sk:
-        return render_assistant(db, request, error="невідомий скіл")
+        return RedirectResponse("/assistant", status_code=303)
     acc = db.get(Account, _int(account_id)) if _int(account_id) else None
     posts_count = db.query(func.count(Post.id)).filter(Post.account_id == acc.id).scalar() if acc else 0
     ctx_data = {"acc": acc, "niche": niche or (acc.niche if acc else ""),
@@ -1766,15 +1806,20 @@ def assistant_skill(request: Request, db: Session = Depends(get_db),
     system, task = sk["build"](ctx_data)
     articles = db.query(WikiArticle).all()
     hits = rag.retrieve(articles, sk["rag"] + " " + (ctx_data["niche"] or ""), k=4)
-    ctx, sources = rag.build_context(hits, _app_snapshot(db))
-    user = f"Контекст:\n{ctx}\n\nЗадача: {task}"
-    provider, cred, model = _llm(db)
-    res = ai.complete(provider, cred, model, system, user) if cred else {"ok": False, "error": "no_key"}
-    answer = res.get("text") if res.get("ok") else None
-    error = None if res.get("ok") else res.get("error")
+    label = f"⚙ {sk['title']}" + (f" · {acc.username}" if acc else "")
+    db.add(ChatMessage(role="user", content=label))
+    db.commit()
+    live, _ = _llm_live(db)
+    if live:
+        provider, cred, model = _llm(db)
+        ctx, _src = rag.build_context(hits, _app_snapshot(db))
+        res = ai.complete(provider, cred, model, system, f"Контекст:\n{ctx}\n\nЗадача: {task}")
+        answer = res.get("text") if res.get("ok") else (
+            f"[не вдалося звернутись до нейромережі: {res.get('error')}]\n\n" + _kb_answer(task, hits))
+    else:
+        answer = _kb_answer(task, hits)
+    db.add(ChatMessage(role="assistant", content=answer))
     db.add(Event(entity_type="system", level="info",
                  message=f"Скіл «{sk['title']}»" + (f" · {acc.username}" if acc else "")))
     db.commit()
-    return render_assistant(db, request, answer=answer, sources=sources,
-                            used=f"Скіл: {sk['title']}" + (f" · {acc.username}" if acc else ""),
-                            error=error)
+    return RedirectResponse("/assistant#end", status_code=303)

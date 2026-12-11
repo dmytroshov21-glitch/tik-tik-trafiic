@@ -3,3 +3,6 @@ uvicorn[standard]
 jinja2
 sqlalchemy
 python-multipart
+
+# Десктоп-режим (програма у вікні). Для веб-режиму не обов'язково.
+pywebview

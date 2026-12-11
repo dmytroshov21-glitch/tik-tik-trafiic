@@ -272,6 +272,15 @@ class Setting(Base):
     value = Column(Text)
 
 
+class ChatMessage(Base):
+    """Історія чату з AI-асистентом (діалог для вирішення проблем)."""
+    __tablename__ = "chat_messages"
+    id = Column(Integer, primary_key=True)
+    role = Column(String, default="user")  # user | assistant
+    content = Column(Text)
+    ts = Column(DateTime, default=datetime.utcnow)
+
+
 class WikiArticle(Base):
     """База знань (Wiki) — корпус для RAG: best-practices, інструкції, нотатки."""
     __tablename__ = "wiki_articles"
