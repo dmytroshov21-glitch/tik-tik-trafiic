@@ -86,28 +86,44 @@
 
     <!-- ДІЇ / СЦЕНАРІЙ -->
     <div class="tabpanel" id="actions">
-      <p class="hint">Запиши послідовність дій — програма виконуватиме її на пристрої (автоматизація на Етапі 3).</p>
+      <p class="hint">Запиши, <b>що має робити телефон</b> — і програма повторить це сама на цьому телефоні або на цілій групі.</p>
+
+      <div class="rec-bar">
+        <button type="button" id="rec-toggle" class="rec-btn" onclick="toggleRec()">⏺ Записати дії</button>
+        <span id="rec-status" class="dim">запис вимкнено</span>
+      </div>
+      <p class="hint" id="rec-help" style="display:none">🔴 <b>Запис увімкнено.</b> Усе, що робиш на живому екрані ліворуч — тапи, свайпи (↑↓), запуск застосунку, Home/Назад, ввід тексту — записується кроком. Паузи між твоїми діями теж запам'ятовуються (телефон відтворить у твоєму темпі).</p>
+
       <div class="recorder">
         <div class="step-btns">
+          <span class="dim" style="align-self:center;font-size:12px">Додати вручну:</span>
           <button type="button" onclick="addStep('open','Відкрити застосунок')">Відкрити застосунок</button>
           <button type="button" onclick="addStep('scroll','Скрол стрічки')">Скрол стрічки</button>
           <button type="button" onclick="addStep('like','Лайк')">Лайк</button>
           <button type="button" onclick="addStep('follow','Підписка')">Підписка</button>
-          <button type="button" onclick="addStep('comment','Коментар')">Коментар</button>
+          <button type="button" onclick="textStep()">Ввести текст…</button>
           <button type="button" onclick="addStep('post','Опублікувати креатив із черги')">Опублікувати</button>
           <button type="button" onclick="pauseStep()">Пауза…</button>
         </div>
         <form method="post" action="/accounts/{{ acc.id }}/scenario" onsubmit="return saveSteps()">
-          <ol class="steps" id="steps"><li class="empty-li">Ще немає кроків — додай їх кнопками вище.</li></ol>
+          <ol class="steps" id="steps"><li class="empty-li">Ще немає кроків — увімкни запис і поклацай на телефоні, або додай вручну.</li></ol>
           <input type="hidden" name="steps" id="steps-json" value="[]">
+          <input type="hidden" name="run_now" id="run-now" value="0">
           <div class="rec-save">
-            <input name="name" placeholder="Назва сценарію" value="Постинг {{ acc.username }}">
+            <input name="name" placeholder="Назва сценарію" value="Сценарій {{ acc.username }}">
             <select name="type"><option value="post">post</option><option value="warmup">warmup</option><option value="engage">engage</option></select>
             <input name="schedule" placeholder="розклад, напр. 3/день">
             <button type="submit">Зберегти сценарій</button>
+            <button type="submit" class="btn-ghost" onclick="document.getElementById('run-now').value='1'">Зберегти й відтворити зараз ▶</button>
           </div>
         </form>
       </div>
+      <style>
+      .rec-bar{display:flex;align-items:center;gap:10px;margin:4px 0 8px}
+      .rec-btn{background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600}
+      .rec-btn.on{background:#d33;border-color:#d33;color:#fff;animation:recpulse 1.2s infinite}
+      @keyframes recpulse{50%{opacity:.6}}
+      </style>
 
       <h2>Записані сценарії / задачі</h2>
       {% if tasks %}
@@ -346,6 +362,10 @@ async function ctl(action, app){
   const fd=new FormData(); fd.append('action',action); if(app) fd.append('app',app);
   try { const r=await (await fetch(`/accounts/${ACC}/control`,{method:'POST',body:fd})).json();
     if(!r.ok && r.error){ el('dev-status').textContent=r.error; } } catch(e){}
+  if(recording){
+    if(action==='launch'){ recStep({type:'launch',app:app||'tiktok'}, 'Запуск: '+(app||'tiktok')); }
+    else if(['home','back','recents'].includes(action)){ recStep({type:'key',name:action}, 'Клавіша: '+action); }
+  }
   setTimeout(tick, 450);
 }
 function swipeDir(dir){
@@ -355,14 +375,21 @@ function swipeDir(dir){
   if(dir==='up'){ fd.append('y',Math.round(h*0.72)); fd.append('y2',Math.round(h*0.28)); }
   else { fd.append('y',Math.round(h*0.28)); fd.append('y2',Math.round(h*0.72)); }
   fetch(`/accounts/${ACC}/control`,{method:'POST',body:fd}).then(()=>setTimeout(tick,500));
+  if(recording){
+    const s = dir==='up' ? {type:'swipe',nx1:0.5,ny1:0.72,nx2:0.5,ny2:0.28,ms:260}
+                         : {type:'swipe',nx1:0.5,ny1:0.28,nx2:0.5,ny2:0.72,ms:260};
+    recStep(s, 'Свайп '+(dir==='up'?'вгору':'вниз'));
+  }
 }
 function screenTap(e){
   const img=el('live'); if(!img.naturalWidth) return;
   const rect=img.getBoundingClientRect();
-  const x=Math.round((e.clientX-rect.left)*img.naturalWidth/rect.width);
-  const y=Math.round((e.clientY-rect.top)*img.naturalHeight/rect.height);
+  const nx=(e.clientX-rect.left)/rect.width, ny=(e.clientY-rect.top)/rect.height;
+  const x=Math.round(nx*img.naturalWidth), y=Math.round(ny*img.naturalHeight);
   const fd=new FormData(); fd.append('action','tap'); fd.append('x',x); fd.append('y',y);
   fetch(`/accounts/${ACC}/control`,{method:'POST',body:fd}).then(()=>setTimeout(tick,350));
+  if(recording){ recStep({type:'tap',nx:+nx.toFixed(4),ny:+ny.toFixed(4)},
+                          'Тап '+Math.round(nx*100)+'%,'+Math.round(ny*100)+'%'); }
 }
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden) stopPoll(); else if(devState.connected && devState.serial) startPoll(); });
 refreshDevice();
@@ -370,13 +397,33 @@ refreshDevice();
 let steps=[];
 function renderSteps(){
   const ol=document.getElementById('steps');
-  if(steps.length===0){ ol.innerHTML='<li class="empty-li">Ще немає кроків — додай їх кнопками вище.</li>'; }
+  if(steps.length===0){ ol.innerHTML='<li class="empty-li">Ще немає кроків — увімкни запис і поклацай на телефоні, або додай вручну.</li>'; }
   else { ol.innerHTML = steps.map((s,i)=>`<li>${s.label} <button type="button" class="del sm" onclick="rmStep(${i})">×</button></li>`).join(''); }
   document.getElementById('steps-json').value = JSON.stringify(steps);
 }
 function addStep(type,label){ steps.push({type,label}); renderSteps(); }
-function pauseStep(){ const s=prompt('Пауза, секунд:','5'); if(s){ addStep('wait','Пауза '+s+' с'); } }
+function pauseStep(){ const s=prompt('Пауза, секунд:','5'); if(s){ steps.push({type:'wait',seconds:+s||1,label:'Пауза '+s+' с'}); renderSteps(); } }
+function textStep(){ const t=prompt('Текст для вводу на пристрої:'); if(t){ pushStep({type:'text',text:t}, 'Текст: "'+t+'"'); } }
 function rmStep(i){ steps.splice(i,1); renderSteps(); }
-function saveSteps(){ if(steps.length===0){ alert('Додай хоча б один крок.'); return false; } document.getElementById('steps-json').value=JSON.stringify(steps); return true; }
+function saveSteps(){ if(steps.length===0){ alert('Додай хоча б один крок (увімкни запис або додай вручну).'); return false; } document.getElementById('steps-json').value=JSON.stringify(steps); return true; }
+
+// ---- Рекордер реальних дій ----
+let recording=false, lastRecTs=0;
+function toggleRec(){
+  recording=!recording;
+  const btn=el('rec-toggle'), st=el('rec-status'), help=el('rec-help');
+  if(recording){ btn.classList.add('on'); btn.textContent='⏹ Зупинити запис'; st.textContent='🔴 запис…'; if(help) help.style.display='block'; lastRecTs=Date.now();
+    if(!devState || !devState.connected){ st.textContent='підключи пристрій, щоб записувати дії наживо'; } }
+  else { btn.classList.remove('on'); btn.textContent='⏺ Записати дії'; st.textContent='запис зупинено — '+steps.length+' кроків'; if(help) help.style.display='none'; }
+}
+// Записати крок + авто-пауза, що дорівнює реальному проміжку між твоїми діями.
+function recStep(step, label){
+  const now=Date.now();
+  if(lastRecTs){ const gap=Math.round((now-lastRecTs)/1000); if(gap>=1){ steps.push({type:'wait',seconds:Math.min(gap,120),label:'Пауза '+Math.min(gap,120)+' с'}); } }
+  lastRecTs=now;
+  step.label=label; steps.push(step); renderSteps();
+}
+// Додати крок вручну, але з повагою до режиму запису (авто-пауза).
+function pushStep(step,label){ if(recording){ recStep(step,label); } else { step.label=label; steps.push(step); renderSteps(); } }
 </script>
 {% endblock %}

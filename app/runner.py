@@ -10,6 +10,7 @@
 """
 import json
 import os
+import random
 import threading
 import time
 from datetime import datetime
@@ -61,22 +62,59 @@ def _serial_for(acc):
     return None
 
 
-def _run_step(be, serial, acc, step_type, size):
+def _run_step(be, serial, acc, step, size):
+    """Виконати один крок сценарію на пристрої.
+
+    Підтримує як ЗАПИСАНІ (конкретні) кроки з рекордера — tap/swipe/text/key/
+    launch/wait у нормалізованих координатах 0..1 (відтворюються на будь-якому
+    екрані), так і старі АБСТРАКТНІ (open/scroll/like/follow/comment/post).
+
+    Координати й таймінг отримують невеликий «людський» джитер, щоб N телефонів
+    не повторювали дію піксель-у-піксель і такт-у-такт (менший ризик банів).
+    """
     w, h = size or (1080, 1920)
-    if step_type == "open":
+    if not isinstance(step, dict):
+        step = {"type": step}
+    st = step.get("type")
+
+    def jx(nx, spread=0.012):
+        return int(max(1, min(w - 1, nx * w + random.uniform(-spread, spread) * w)))
+
+    def jy(ny, spread=0.012):
+        return int(max(1, min(h - 1, ny * h + random.uniform(-spread, spread) * h)))
+
+    # --- записані (конкретні) кроки ---
+    if st == "tap":
+        be.tap(serial, jx(step.get("nx", 0.5)), jy(step.get("ny", 0.5)))
+    elif st == "swipe":
+        ms = int(step.get("ms", 300) or 300)
+        be.swipe(serial, jx(step.get("nx1", 0.5)), jy(step.get("ny1", 0.6)),
+                 jx(step.get("nx2", 0.5)), jy(step.get("ny2", 0.3)),
+                 ms + int(random.uniform(-40, 40)))
+    elif st in ("key", "home", "back", "recents"):
+        name = step.get("name") or (st if st in ("home", "back", "recents") else "home")
+        be.keyevent(serial, name)
+    elif st == "launch":
+        be.launch(serial, step.get("app") or (acc.platform if acc else "tiktok"))
+    elif st == "text":
+        be.input_text(serial, step.get("text", ""))
+    elif st == "wait":
+        secs = float(step.get("seconds", 1) or 1)
+        time.sleep(min(secs, 300) + random.uniform(0, 0.4))
+    # --- абстрактні кроки (сумісність зі старими сценаріями) ---
+    elif st == "open":
         be.launch(serial, acc.platform if acc else "tiktok")
-    elif step_type == "scroll":
-        be.swipe(serial, w * 0.5, h * 0.72, w * 0.5, h * 0.28, 260)
-    elif step_type == "like":
-        be.tap(serial, w * 0.92, h * 0.55)
-    elif step_type == "follow":
-        be.tap(serial, w * 0.92, h * 0.42)
-    elif step_type == "comment":
-        be.tap(serial, w * 0.92, h * 0.62)
-    elif step_type == "post":
+    elif st == "scroll":
+        be.swipe(serial, jx(0.5), jy(0.72, 0.04), jx(0.5), jy(0.28, 0.04),
+                 int(random.uniform(220, 320)))
+    elif st == "like":
+        be.tap(serial, jx(0.92), jy(0.55))
+    elif st == "follow":
+        be.tap(serial, jx(0.92), jy(0.42))
+    elif st == "comment":
+        be.tap(serial, jx(0.92), jy(0.62))
+    elif st == "post":
         be.launch(serial, acc.platform if acc else "tiktok")
-    elif step_type == "wait":
-        time.sleep(1)
 
 
 def _public_url(cfg, cr):
@@ -207,12 +245,16 @@ def execute_task(db, task):
         else:
             steps = payload if isinstance(payload, list) else payload.get("steps", [])
             for s in steps:
-                st = s.get("type")
+                st = s.get("type") if isinstance(s, dict) else s
+                label = (s.get("label", st) if isinstance(s, dict) else str(st))
                 if live:
-                    _run_step(be, serial, acc, st, size)
-                    log.append("виконано: " + s.get("label", st))
+                    _run_step(be, serial, acc, s, size)
+                    # Людська мікропауза між діями (окрім явного кроку wait).
+                    if st != "wait":
+                        time.sleep(random.uniform(0.3, 0.9))
+                    log.append("виконано: " + str(label))
                 else:
-                    log.append("симуляція: " + s.get("label", st))
+                    log.append("симуляція: " + str(label))
 
         task.status = "done"
         task.result = json.dumps({"mode": mode_label, "log": log}, ensure_ascii=False)

@@ -716,6 +716,7 @@ def account_scenario(
     type: str = Form("post"),
     steps: str = Form("[]"),
     schedule: str = Form(""),
+    run_now: str = Form("0"),
 ):
     acc = db.get(Account, acc_id)
     if not acc:
@@ -723,10 +724,14 @@ def account_scenario(
     sc = Scenario(name=name, type=type, steps=steps, schedule=schedule or None)
     db.add(sc)
     db.flush()
-    db.add(Task(account_id=acc_id, scenario_id=sc.id, type=type, payload=steps, status="queued"))
+    t = Task(account_id=acc_id, scenario_id=sc.id, type=type, payload=steps, status="queued")
+    db.add(t)
     db.add(Event(entity_type="scenario", entity_id=sc.id, level="info",
                  action="scenario", undoable=1,
                  message=f"Записано сценарій «{name}»"))
+    db.flush()
+    if run_now == "1":
+        runner.execute_task(db, t)
     db.commit()
     return RedirectResponse(f"/accounts/{acc_id}#actions", status_code=303)
 
