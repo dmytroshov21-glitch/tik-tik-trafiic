@@ -88,6 +88,15 @@
     <div class="tabpanel" id="actions">
       <p class="hint">Запиши, <b>що має робити телефон</b> — і програма повторить це сама на цьому телефоні або на цілій групі.</p>
 
+      <div class="tpl-box">
+        <div class="dim" style="font-size:12px;margin-bottom:6px">📚 Готові сценарії — завантаж і за потреби підправ:</div>
+        <div class="step-btns">
+          {% for t in scenario_templates %}
+          <button type="button" class="tpl-btn" title="{{ t.desc }}" onclick="loadTemplate('{{ t.key }}')">{{ t.name }}</button>
+          {% endfor %}
+        </div>
+      </div>
+
       <div class="rec-bar">
         <button type="button" id="rec-toggle" class="rec-btn" onclick="toggleRec()">⏺ Записати дії</button>
         <span id="rec-status" class="dim">запис вимкнено</span>
@@ -123,6 +132,9 @@
       .rec-btn{background:var(--panel-2);border:1px solid var(--line-2);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:600}
       .rec-btn.on{background:#d33;border-color:#d33;color:#fff;animation:recpulse 1.2s infinite}
       @keyframes recpulse{50%{opacity:.6}}
+      .tpl-box{margin:4px 0 10px;padding:10px;border:1px dashed var(--line-2);border-radius:10px}
+      .tpl-btn{background:var(--panel-2);border:1px solid var(--line-2);border-radius:8px;padding:7px 11px;cursor:pointer}
+      .tpl-btn:hover{border-color:var(--accent,#5b8cff)}
       </style>
 
       <h2>Записані сценарії / задачі</h2>
@@ -406,6 +418,19 @@ function pauseStep(){ const s=prompt('Пауза, секунд:','5'); if(s){ st
 function textStep(){ const t=prompt('Текст для вводу на пристрої:'); if(t){ pushStep({type:'text',text:t}, 'Текст: "'+t+'"'); } }
 function rmStep(i){ steps.splice(i,1); renderSteps(); }
 function saveSteps(){ if(steps.length===0){ alert('Додай хоча б один крок (увімкни запис або додай вручну).'); return false; } document.getElementById('steps-json').value=JSON.stringify(steps); return true; }
+
+// ---- Бібліотека готових сценаріїв ----
+const TEMPLATES = {{ scenario_templates | tojson }};
+function loadTemplate(key){
+  const t = TEMPLATES.find(x=>x.key===key);
+  if(!t) return;
+  if(steps.length && !confirm('Замінити поточні '+steps.length+' кроків шаблоном «'+t.name+'»?')) return;
+  steps = t.steps.map(s=>Object.assign({}, s));
+  const nm=document.querySelector('#actions input[name=name]'); if(nm) nm.value=t.name+' — {{ acc.username }}';
+  const tp=document.querySelector('#actions select[name=type]'); if(tp) tp.value=t.type;
+  renderSteps();
+  const st=el('rec-status'); if(st) st.textContent='завантажено шаблон: '+t.name+' ('+steps.length+' кроків)';
+}
 
 // ---- Рекордер реальних дій ----
 let recording=false, lastRecTs=0;

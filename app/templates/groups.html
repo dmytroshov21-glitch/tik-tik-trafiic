@@ -27,6 +27,14 @@
 
   <!-- Пакетні дії -->
   <div class="group-actions">
+    <form method="post" action="/groups/{{ g.id }}/template" class="inline-form">
+      <select name="template_key" required>
+        <option value="">— готовий сценарій —</option>
+        {% for t in scenario_templates %}<option value="{{ t.key }}" title="{{ t.desc }}">{{ t.name }}</option>{% endfor %}
+      </select>
+      <label class="chk sm"><input type="checkbox" name="run_now" value="1"> зараз</label>
+      <button type="submit" {{ 'disabled' if not mem else '' }}>📚 Застосувати шаблон на групі</button>
+    </form>
     <form method="post" action="/groups/{{ g.id }}/run" class="inline-form">
       <input type="hidden" name="action" value="scenario">
       <select name="scenario_id" required>

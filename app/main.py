@@ -34,6 +34,7 @@ from . import (
     proxy_check,
     rag,
     runner,
+    scenario_templates,
     skills,
 )
 from .integrations import cloud
@@ -665,6 +666,7 @@ def account_detail(acc_id: int, request: Request, db: Session = Depends(get_db))
         conn=conn_ctx, ready_creatives=ready, legit=legit_res,
         emulators=db.query(Emulator).all(), proxies=db.query(Proxy).all(),
         offers=db.query(Offer).all(), groups=db.query(Group).all(),
+        scenario_templates=scenario_templates.list_templates(),
     )
 
 
@@ -2205,7 +2207,40 @@ def groups_page(request: Request, db: Session = Depends(get_db)):
                   groups=groups, members=members,
                   accounts=db.query(Account).order_by(Account.id.desc()).all(),
                   scenarios=db.query(Scenario).order_by(Scenario.id.desc()).all(),
+                  scenario_templates=scenario_templates.list_templates(),
                   creatives=db.query(Creative).filter(Creative.status == "ready").order_by(Creative.id.desc()).all())
+
+
+@app.post("/groups/{gid}/template")
+def group_template(gid: int, request: Request, db: Session = Depends(get_db),
+                   template_key: str = Form(...), run_now: str = Form("0")):
+    """Застосувати готовий шаблон до всієї групи: створити сценарій із шаблону
+    й поставити задачу кожному акаунту групи (за потреби — виконати одразу)."""
+    g = db.get(Group, gid)
+    tpl = scenario_templates.get(template_key)
+    ref = request.headers.get("referer", "/groups")
+    if not g or not tpl:
+        return RedirectResponse(ref, status_code=303)
+    steps_json = json.dumps(tpl["steps"], ensure_ascii=False)
+    sc = Scenario(name=f'{tpl["name"]} — {g.name}', type=tpl["type"], steps=steps_json)
+    db.add(sc)
+    db.flush()
+    accts = db.query(Account).filter(Account.group_id == gid).all()
+    created = []
+    for a in accts:
+        t = Task(account_id=a.id, scenario_id=sc.id, type=tpl["type"],
+                 payload=steps_json, status="queued")
+        db.add(t)
+        db.flush()
+        created.append(t)
+    db.add(Event(entity_type="system", level="info",
+                 message=f'Шаблон «{tpl["name"]}» застосовано до групи «{g.name}»: '
+                         f"{len(created)} задач"))
+    if run_now == "1":
+        for t in created:
+            runner.execute_task(db, t)
+    db.commit()
+    return RedirectResponse(ref, status_code=303)
 
 
 @app.post("/groups/add")
