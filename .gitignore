@@ -8,6 +8,7 @@ __pycache__/
 arbitrage.db
 arbitrage.db-wal
 arbitrage.db-shm
+demo.db*
 *.sqlite
 *.sqlite3
 
