@@ -2118,10 +2118,22 @@ def emulator_connect(eid: int, request: Request, db: Session = Depends(get_db)):
 @app.get("/emulators/{eid}/screen.png")
 def emulator_screen(eid: int, db: Session = Depends(get_db)):
     e = db.get(Emulator, eid)
-    be = _emu_backend(e)
-    if not e or not e.adb_serial or not be.adb_available():
+    if not e:
         raise HTTPException(status_code=503, detail="no device")
-    img = be.screencap(e.adb_serial)
+    be = _emu_backend(e)
+    img = None
+    # 1) Основний шлях — кадр через ADB (працює і для хмарних телефонів).
+    if e.adb_serial and be.adb_available():
+        img = be.screencap(e.adb_serial)
+    # 2) Fallback — скрін через API провайдера, якщо ADB недоступний/без кадру
+    #    (напр. панель крутиться на сервері без adb). Де провайдер це вміє.
+    if not img and getattr(e, "cloud_id", None):
+        prov = cloud.provider(e.provider)
+        if prov:
+            try:
+                img = prov.screenshot(_api_cfg(db), e.cloud_id)
+            except Exception:
+                img = None
     if not img:
         raise HTTPException(status_code=503, detail="no frame")
     return Response(content=img, media_type="image/png", headers={"Cache-Control": "no-store"})
@@ -2149,19 +2161,31 @@ def emulator_bind(eid: int, request: Request, db: Session = Depends(get_db),
 @app.get("/wall")
 def wall_page(request: Request, db: Session = Depends(get_db)):
     emus = db.query(Emulator).order_by(Emulator.id.desc()).all()
+    cfg = _api_cfg(db)
+    # Провайдери з API-керуванням (старт/стоп через хмару), окрім ручного/netadb.
+    _api_providers = {p.name for p in cloud.all_providers()} - {"manual", "netadb"}
     rows = []
     for e in emus:
         be = _emu_backend(e)
         connected = bool(e.adb_serial and be.adb_available()
                          and e.adb_serial in be.list_devices())
+        is_cloud = (e.provider in _api_providers)
+        prov = cloud.provider(e.provider) if is_cloud else None
         rows.append({
             "e": e, "connected": connected,
+            "is_cloud": is_cloud,
+            "cloud_ready": bool(prov and prov.configured(cfg)),
             "accounts": db.query(Account).filter(Account.emulator_id == e.id).all(),
         })
     online = sum(1 for r in rows if r["connected"])
+    cloud_providers_ui = [
+        {"name": p.name, "label": p.label, "configured": p.configured(cfg)}
+        for p in cloud.all_providers() if p.name not in ("manual",)
+    ]
     return render(request, "wall.html", db, active="wall", rows=rows, online=online,
                   accounts=db.query(Account).order_by(Account.id.desc()).all(),
                   proxies=db.query(Proxy).order_by(Proxy.id.desc()).all(),
+                  cloud_providers_ui=cloud_providers_ui,
                   adb_ok=device.adb_available())
 
 

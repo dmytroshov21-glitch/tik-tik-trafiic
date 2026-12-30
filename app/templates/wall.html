@@ -4,7 +4,15 @@
 <div class="phead" style="margin-bottom:8px">
   <div><h1 style="margin:0">Стіна пристроїв <span class="count">{{ online }}/{{ rows|length }} онлайн</span></h1>
     <p class="sub" style="margin:2px 0 0">Усі телефони наживо в одному вікні (як BlueStacks). Хмарні телефони — підключення по IP:порт, без кабелю.</p></div>
-  <form method="post" action="/emulators/scan"><button class="btn">⟳ Сканувати</button></form>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+    <form method="post" action="/emulators/cloud/sync" style="display:flex;gap:6px;align-items:center">
+      <select name="provider_name" style="padding:6px 8px">
+        {% for p in cloud_providers_ui %}<option value="{{ p.name }}">{{ p.label }}{{ ' ✓' if p.configured else '' }}</option>{% endfor %}
+      </select>
+      <button class="btn">☁ Синхронізувати</button>
+    </form>
+    <form method="post" action="/emulators/scan"><button class="btn">⟳ Сканувати</button></form>
+  </div>
 </div>
 
 <div class="panel">
@@ -30,13 +38,20 @@
         <div class="woff">
           <div class="woff-name">{{ r.e.name }}</div>
           <span class="badge e-offline">офлайн</span>
-          {% if r.e.adb_serial %}<form method="post" action="/emulators/{{ r.e.id }}/connect"><button class="mini">Під'єднати</button></form>{% else %}<span class="dim" style="font-size:11px">немає IP:порт</span>{% endif %}
+          {% if r.is_cloud %}
+            <form method="post" action="/emulators/{{ r.e.id }}/start"><button class="mini">▶ Запустити</button></form>
+            {% if not r.cloud_ready %}<span class="dim" style="font-size:11px">потрібні ключі в Налаштуваннях</span>{% endif %}
+          {% elif r.e.adb_serial %}
+            <form method="post" action="/emulators/{{ r.e.id }}/connect"><button class="mini">Під'єднати</button></form>
+          {% else %}<span class="dim" style="font-size:11px">немає IP:порт</span>{% endif %}
         </div>
       {% endif %}
     </div>
     <div class="wmeta">
-      <div class="wname"><b>{{ r.e.name }}</b> {% if r.connected %}<span class="livedot"></span>{% endif %}</div>
-      <div class="dim" style="font-size:11px">{{ r.e.provider }}{% if r.e.adb_serial %} · {{ r.e.adb_serial }}{% endif %}</div>
+      <div class="wname"><b>{{ r.e.name }}</b> {% if r.connected %}<span class="livedot"></span>{% endif %}
+        {% if r.is_cloud and r.connected %}<form method="post" action="/emulators/{{ r.e.id }}/stop" style="margin-left:auto"><button class="mini" title="Зупинити хмарний телефон">■</button></form>{% endif %}
+      </div>
+      <div class="dim" style="font-size:11px">{{ r.e.provider }}{% if r.e.cloud_id %} · ☁ {{ r.e.cloud_id }}{% endif %}{% if r.e.adb_serial %} · {{ r.e.adb_serial }}{% endif %}</div>
       <div class="wacc">{% for a in r.accounts %}<a class="chip" href="/accounts/{{ a.id }}">{{ a.username }}</a>{% else %}<span class="dim" style="font-size:11px">без акаунта</span>{% endfor %}</div>
       <form method="post" action="/emulators/{{ r.e.id }}/bind" class="bindform">
         <select name="account_id" required><option value="">акаунт…</option>{% for a in accounts %}<option value="{{ a.id }}">{{ a.username }}</option>{% endfor %}</select>
