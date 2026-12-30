@@ -2,7 +2,7 @@
 {% block title %}Контент-движок{% endblock %}
 {% block content %}
 <h1>Контент-движок</h1>
-<p class="sub">Нарізка · унікалізація · AI-підписи → готові креативи в бібліотеку.</p>
+<p class="sub">Нарізка · HD-покращення + унікалізація · AI-підписи → готові креативи в бібліотеку.</p>
 
 <div class="tool-status">
   <div class="ts-item"><span class="badge dot {{ 'e-online' if ffmpeg else 'e-offline' }}">{{ 'ffmpeg готовий' if ffmpeg else 'ffmpeg немає' }}</span><span class="dim">нарізка / унікалізація</span></div>
@@ -49,7 +49,14 @@
     <td class="dim">{{ c.hashtags or '—' }}</td>
     <td class="r">
       {% if ffmpeg and c.file_path %}
-      <form method="post" action="/engine/uniquify/{{ c.id }}"><button class="btn-ghost btn-sm">Унікалізувати</button></form>
+      <form method="post" action="/engine/uniquify/{{ c.id }}" class="uniq-form" style="display:flex;gap:4px;align-items:center;justify-content:flex-end;flex-wrap:wrap">
+        <select name="profile" title="HD — апскейл+різкість+колір; Стелс — більше технічної несхожості" style="padding:4px 6px;font-size:12px">
+          <option value="enhance">HD-покращення</option>
+          <option value="stealth">Стелс</option>
+        </select>
+        <input name="copies" type="number" min="1" max="20" value="1" title="Скільки різних варіантів зробити (по одному на акаунт)" style="width:52px;padding:4px 6px;font-size:12px">
+        <button class="btn-ghost btn-sm">Унікалізувати</button>
+      </form>
       {% endif %}
     </td>
   </tr>

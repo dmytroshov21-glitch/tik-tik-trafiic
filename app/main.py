@@ -1873,24 +1873,43 @@ def engine_clip(
 
 
 @app.post("/engine/uniquify/{creative_id}")
-def engine_uniquify(creative_id: int, db: Session = Depends(get_db)):
+def engine_uniquify(creative_id: int, db: Session = Depends(get_db),
+                    profile: str = Form("enhance"), copies: str = Form("1")):
     c = db.get(Creative, creative_id)
-    if c and c.file_path:
-        src = os.path.join(UPLOAD_DIR, c.file_path)
-        out_dir = os.path.join(UPLOAD_DIR, "engine")
-        os.makedirs(out_dir, exist_ok=True)
-        out = os.path.join(out_dir, f"uniq_{creative_id}_{os.path.basename(c.file_path)}")
-        res = content_engine.uniquify(src, out)
-        if res:
-            rel = os.path.relpath(res, UPLOAD_DIR)
+    if not c or not c.file_path:
+        return RedirectResponse("/engine", status_code=303)
+    if profile not in content_engine.PROFILES:
+        profile = "enhance"
+    src = os.path.join(UPLOAD_DIR, c.file_path)
+    out_dir = os.path.join(UPLOAD_DIR, "engine")
+    os.makedirs(out_dir, exist_ok=True)
+    kind = content_engine.media_kind(c.file_path)
+    base = os.path.splitext(os.path.basename(c.file_path))[0]
+    ext = ".mp4" if kind == "video" else os.path.splitext(c.file_path)[1].lower()
+    tag = "HD-унік." if profile == "enhance" else "унік."
+    n = max(1, min(_int(copies) or 1, 20))  # можна одразу кілька варіантів — по одному на акаунт
+    made = 0
+    last_applied = []
+    for i in range(n):
+        out = os.path.join(out_dir, f"uniq_{creative_id}_{profile}_{int(datetime.utcnow().timestamp())}_{i}{ext}")
+        res = content_engine.uniquify_media(src, out, profile=profile)
+        if res.get("ok"):
+            rel = os.path.relpath(res["out"], UPLOAD_DIR)
             cap, tags = content_engine.caption_local(c.niche, c.title)
-            db.add(Creative(title=f"{c.title} (унік.)", source="engine:uniquify", file_path=rel,
-                            status="ready", niche=c.niche, caption=cap, hashtags=tags))
-            db.add(Event(entity_type="system", level="info", message=f"Унікалізовано: {c.title}"))
-        else:
-            db.add(Event(entity_type="system", level="warning",
-                         message="Унікалізація не вдалася (немає ffmpeg або файлу)"))
-        db.commit()
+            suffix = f" ({tag})" if n == 1 else f" ({tag} #{i + 1})"
+            db.add(Creative(title=f"{c.title}{suffix}", source=f"engine:uniquify:{profile}",
+                            file_path=rel, status="ready", niche=c.niche,
+                            caption=cap, hashtags=tags))
+            made += 1
+            last_applied = res.get("applied", [])
+    if made:
+        extra = (" · " + ", ".join(last_applied)) if last_applied else ""
+        db.add(Event(entity_type="system", level="info",
+                     message=f"Оброблено «{c.title}» ({profile}): {made} варіант(и){extra}"))
+    else:
+        db.add(Event(entity_type="system", level="warning",
+                     message="Обробка не вдалася (немає ffmpeg або непідтримуваний файл)"))
+    db.commit()
     return RedirectResponse("/engine", status_code=303)
 
 
