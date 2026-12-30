@@ -1872,26 +1872,21 @@ def engine_clip(
     return RedirectResponse("/engine", status_code=303)
 
 
-@app.post("/engine/uniquify/{creative_id}")
-def engine_uniquify(creative_id: int, db: Session = Depends(get_db),
-                    profile: str = Form("enhance"), copies: str = Form("1")):
-    c = db.get(Creative, creative_id)
+def _process_creative(db, c, profile, copies):
+    """Унікалізувати один креатив у `copies` варіантів. Повертає (made, applied)."""
     if not c or not c.file_path:
-        return RedirectResponse("/engine", status_code=303)
-    if profile not in content_engine.PROFILES:
-        profile = "enhance"
+        return 0, []
     src = os.path.join(UPLOAD_DIR, c.file_path)
     out_dir = os.path.join(UPLOAD_DIR, "engine")
     os.makedirs(out_dir, exist_ok=True)
     kind = content_engine.media_kind(c.file_path)
-    base = os.path.splitext(os.path.basename(c.file_path))[0]
     ext = ".mp4" if kind == "video" else os.path.splitext(c.file_path)[1].lower()
     tag = "HD-унік." if profile == "enhance" else "унік."
-    n = max(1, min(_int(copies) or 1, 20))  # можна одразу кілька варіантів — по одному на акаунт
-    made = 0
-    last_applied = []
+    n = max(1, min(_int(copies) or 1, 20))
+    made, last_applied = 0, []
     for i in range(n):
-        out = os.path.join(out_dir, f"uniq_{creative_id}_{profile}_{int(datetime.utcnow().timestamp())}_{i}{ext}")
+        out = os.path.join(
+            out_dir, f"uniq_{c.id}_{profile}_{int(datetime.utcnow().timestamp())}_{i}{ext}")
         res = content_engine.uniquify_media(src, out, profile=profile)
         if res.get("ok"):
             rel = os.path.relpath(res["out"], UPLOAD_DIR)
@@ -1902,15 +1897,85 @@ def engine_uniquify(creative_id: int, db: Session = Depends(get_db),
                             caption=cap, hashtags=tags))
             made += 1
             last_applied = res.get("applied", [])
+    return made, last_applied
+
+
+@app.post("/engine/upload")
+async def engine_upload(db: Session = Depends(get_db),
+                        files: List[UploadFile] = File(...), niche: str = Form("")):
+    """Прямий аплоад відео/фото у бібліотеку (окрема функція: закинув → обрав → унікалізував)."""
+    lib_dir = os.path.join(UPLOAD_DIR, "library")
+    os.makedirs(lib_dir, exist_ok=True)
+    added = 0
+    for f in files:
+        if not f or not f.filename:
+            continue
+        safe = os.path.basename(f.filename)
+        dest = os.path.join(lib_dir, f"{int(datetime.utcnow().timestamp())}_{safe}")
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(f.file, out)
+        rel = os.path.relpath(dest, UPLOAD_DIR)
+        kind = content_engine.media_kind(safe)
+        db.add(Creative(title=safe, source="library:upload", file_path=rel,
+                        status="raw", niche=niche or None))
+        added += 1
+    db.add(Event(entity_type="system", level="info" if added else "warning",
+                 message=f"У бібліотеку завантажено {added} файл(ів)"))
+    db.commit()
+    return RedirectResponse("/engine#library", status_code=303)
+
+
+@app.post("/engine/uniquify/{creative_id}")
+def engine_uniquify(creative_id: int, db: Session = Depends(get_db),
+                    profile: str = Form("enhance"), copies: str = Form("1")):
+    c = db.get(Creative, creative_id)
+    if not c or not c.file_path:
+        return RedirectResponse("/engine#library", status_code=303)
+    if profile not in content_engine.PROFILES:
+        profile = "enhance"
+    made, applied = _process_creative(db, c, profile, copies)
     if made:
-        extra = (" · " + ", ".join(last_applied)) if last_applied else ""
+        extra = (" · " + ", ".join(applied)) if applied else ""
         db.add(Event(entity_type="system", level="info",
                      message=f"Оброблено «{c.title}» ({profile}): {made} варіант(и){extra}"))
     else:
         db.add(Event(entity_type="system", level="warning",
                      message="Обробка не вдалася (немає ffmpeg або непідтримуваний файл)"))
     db.commit()
-    return RedirectResponse("/engine", status_code=303)
+    return RedirectResponse("/engine#library", status_code=303)
+
+
+@app.post("/engine/uniquify_batch")
+def engine_uniquify_batch(db: Session = Depends(get_db),
+                          ids: List[str] = Form(None),
+                          profile: str = Form("enhance"), copies: str = Form("1")):
+    """Унікалізувати всі обрані файли одним кліком (батч)."""
+    if profile not in content_engine.PROFILES:
+        profile = "enhance"
+    id_list = []
+    for raw in (ids or []):
+        for part in str(raw).split(","):
+            v = _int(part)
+            if v:
+                id_list.append(v)
+    total_made, done_files = 0, 0
+    for cid in id_list:
+        c = db.get(Creative, cid)
+        if not c:
+            continue
+        made, _ = _process_creative(db, c, profile, copies)
+        if made:
+            done_files += 1
+            total_made += made
+    if total_made:
+        db.add(Event(entity_type="system", level="info",
+                     message=f"Батч-унікалізація ({profile}): оброблено {done_files} файл(ів) "
+                             f"→ {total_made} варіант(ів)"))
+    else:
+        db.add(Event(entity_type="system", level="warning",
+                     message="Батч-унікалізація: нічого не оброблено (обери файли; потрібен ffmpeg)"))
+    db.commit()
+    return RedirectResponse("/engine#library", status_code=303)
 
 
 # ---------------------- ТРЕКІНГ МЕТРИК (Етап 4) ----------------------
