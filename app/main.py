@@ -36,6 +36,7 @@ from . import (
     runner,
     skills,
 )
+from .integrations import cloud
 from .database import Base, SessionLocal, engine, get_db
 from .models import (
     ACCOUNT_STATUSES,
@@ -109,6 +110,8 @@ def _ensure_schema():
             conn.exec_driver_sql("ALTER TABLE emulators ADD COLUMN os VARCHAR DEFAULT 'android'")
         if "provider" not in ecols:
             conn.exec_driver_sql("ALTER TABLE emulators ADD COLUMN provider VARCHAR DEFAULT 'manual'")
+        if "cloud_id" not in ecols:
+            conn.exec_driver_sql("ALTER TABLE emulators ADD COLUMN cloud_id VARCHAR")
         vcols = [r[1] for r in conn.exec_driver_sql("PRAGMA table_info(events)").fetchall()]
         for col, ddl in (("action", "VARCHAR"), ("undoable", "INTEGER DEFAULT 0"), ("undone", "INTEGER DEFAULT 0")):
             if col not in vcols:
@@ -854,10 +857,16 @@ def device_control(
 # ---------------------- ЕМУЛЯТОРИ / МАШИНИ ----------------------
 @app.get("/emulators")
 def emulators_list(request: Request, db: Session = Depends(get_db)):
+    cfg = _api_cfg(db)
+    cloud_providers_ui = [
+        {"name": p.name, "label": p.label, "configured": p.configured(cfg)}
+        for p in cloud.all_providers()
+    ]
     return render(
         request, "emulators.html", db, active="emulators",
         emulators=db.query(Emulator).order_by(Emulator.id.desc()).all(),
         machines=db.query(Machine).order_by(Machine.id.desc()).all(),
+        cloud_providers_ui=cloud_providers_ui,
     )
 
 
@@ -879,11 +888,13 @@ def emulators_add(
     name: str = Form(...),
     os: str = Form("android"),
     type: str = Form("LDPlayer"),
+    provider: str = Form("manual"),
     machine_id: str = Form(None),
     adb_serial: str = Form(""),
     status: str = Form("offline"),
 ):
-    db.add(Emulator(name=name, os=os, type=type, machine_id=_int(machine_id),
+    db.add(Emulator(name=name, os=os, type=type, provider=provider or "manual",
+                    machine_id=_int(machine_id),
                     adb_serial=adb_serial or None, status=status))
     db.commit()
     return RedirectResponse("/emulators", status_code=303)
@@ -896,6 +907,126 @@ def emulators_delete(emu_id: int, db: Session = Depends(get_db)):
         db.delete(emu)
         db.commit()
     return RedirectResponse("/emulators", status_code=303)
+
+
+# ---------------------- ХМАРНІ ТЕЛЕФОНИ (конектори) ----------------------
+def _cloud_provider_for(emu):
+    """Який конектор використати для емулятора.
+
+    Явний provider емулятора → той провайдер; інакше універсальний netadb
+    (будь-який мережевий ADB host:port).
+    """
+    p = cloud.provider(getattr(emu, "provider", None)) if emu else None
+    return p or cloud.provider("netadb")
+
+
+def _flash_log(db, message, level="info", entity_type="emulator", entity_id=None):
+    db.add(Event(entity_type=entity_type, entity_id=entity_id, level=level, message=message))
+
+
+@app.post("/emulators/cloud/sync")
+def emulators_cloud_sync(
+    request: Request,
+    db: Session = Depends(get_db),
+    provider_name: str = Form("geelark"),
+):
+    """Підтягнути список хмарних телефонів від провайдера й завести/оновити
+    їх як емулятори (ключ зіставлення — cloud_id). adb_serial заповнюється
+    автоматично де провайдер його віддає."""
+    prov = cloud.provider(provider_name)
+    ref = request.headers.get("referer", "/emulators")
+    if not prov:
+        _flash_log(db, f"Невідомий хмарний провайдер: {provider_name}", "warning")
+        db.commit()
+        return RedirectResponse(ref, status_code=303)
+    cfg = _api_cfg(db)
+    if not prov.configured(cfg):
+        _flash_log(db, f"{prov.label}: не налаштовано (додай ключі в Налаштуваннях)", "warning")
+        db.commit()
+        return RedirectResponse(ref, status_code=303)
+
+    phones = prov.list_phones(cfg)
+    if not phones:
+        _flash_log(db, f"{prov.label}: синхронізація не повернула телефонів "
+                       f"(перевір ключі/доступ)", "warning")
+        db.commit()
+        return RedirectResponse(ref, status_code=303)
+
+    existing = {e.cloud_id: e for e in db.query(Emulator)
+                .filter(Emulator.provider == provider_name,
+                        Emulator.cloud_id.isnot(None)).all()}
+    created = updated = 0
+    for ph in phones:
+        emu = existing.get(ph.id)
+        if emu is None:
+            emu = Emulator(name=ph.name or f"{provider_name}-{ph.id}", os="android",
+                           type="redroid", provider=provider_name, cloud_id=ph.id)
+            db.add(emu)
+            created += 1
+        else:
+            updated += 1
+        if ph.name:
+            emu.name = ph.name
+        if ph.adb_serial:
+            emu.adb_serial = ph.adb_serial
+        if ph.status in ("running", "stopped", "starting"):
+            emu.status = "online" if ph.status == "running" else "offline"
+    _flash_log(db, f"{prov.label}: синхронізовано — нових {created}, оновлено {updated}")
+    db.commit()
+    return RedirectResponse(ref, status_code=303)
+
+
+@app.post("/emulators/{emu_id}/start")
+def emulators_start(emu_id: int, request: Request, db: Session = Depends(get_db)):
+    """Запустити хмарний телефон і підключити ADB (заповнити adb_serial)."""
+    emu = db.get(Emulator, emu_id)
+    ref = request.headers.get("referer", "/emulators")
+    if not emu:
+        return RedirectResponse(ref, status_code=303)
+    prov = _cloud_provider_for(emu)
+    cfg = _api_cfg(db)
+    pid = emu.cloud_id or emu.adb_serial
+    res = prov.start(cfg, pid)
+    # Після старту — дізнатись/оновити ADB-ендпоінт.
+    endpoint = None
+    try:
+        endpoint = prov.adb_endpoint(cfg, pid)
+    except Exception:
+        endpoint = None
+    if endpoint:
+        emu.adb_serial = endpoint
+        if ":" in endpoint and device.adb_available():
+            device.connect(endpoint)
+    # Статус — через фактичне ADB-зʼєднання, якщо можемо перевірити.
+    if emu.adb_serial and device.adb_available():
+        emu.status = "online" if device.is_connected(emu.adb_serial) else (
+            "running" if res.ok else "offline")
+    else:
+        emu.status = "running" if res.ok else "offline"
+    _flash_log(db, f"Запуск {emu.name}: {res.message}", "info" if res.ok else "warning",
+               entity_id=emu.id)
+    db.commit()
+    return RedirectResponse(ref, status_code=303)
+
+
+@app.post("/emulators/{emu_id}/stop")
+def emulators_stop(emu_id: int, request: Request, db: Session = Depends(get_db)):
+    """Зупинити хмарний телефон."""
+    emu = db.get(Emulator, emu_id)
+    ref = request.headers.get("referer", "/emulators")
+    if not emu:
+        return RedirectResponse(ref, status_code=303)
+    prov = _cloud_provider_for(emu)
+    cfg = _api_cfg(db)
+    pid = emu.cloud_id or emu.adb_serial
+    res = prov.stop(cfg, pid)
+    if emu.adb_serial and ":" in emu.adb_serial and device.adb_available():
+        device.disconnect(emu.adb_serial)
+    emu.status = "offline"
+    _flash_log(db, f"Зупинка {emu.name}: {res.message}", "info" if res.ok else "warning",
+               entity_id=emu.id)
+    db.commit()
+    return RedirectResponse(ref, status_code=303)
 
 
 # ---------------------- ПРОКСІ ----------------------
@@ -1177,6 +1308,8 @@ _API_SETTING_KEYS = (
     "tiktok_client_key", "tiktok_client_secret",
     "instagram_user_id", "instagram_access_token",
     "public_base_url",
+    # Хмарні телефони
+    "geelark_app_id", "geelark_api_key", "geelark_base_url",
 )
 
 
@@ -1294,16 +1427,22 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
         "llm_provider": get_setting(db, "llm_provider", "ollama"),
         "ollama_base_url": get_setting(db, "ollama_base_url", ai.OLLAMA_BASE),
         "ollama_model": get_setting(db, "ollama_model", ai.OLLAMA_DEFAULT_MODEL),
+        # Хмарні телефони (GeeLark)
+        "geelark_app_id": get_setting(db, "geelark_app_id", ""),
+        "geelark_api_key": get_setting(db, "geelark_api_key", ""),
+        "geelark_base_url": get_setting(db, "geelark_base_url", ""),
     }
     cfg = _api_cfg(db)
     prov_status = {p: integrations.provider(p).configured(cfg) for p in PLATFORMS}
+    cloud_status = {p.name: p.configured(cfg) for p in cloud.all_providers()}
     oll = ai.ollama_status(s["ollama_base_url"])
     ai_pulling = get_setting(db, "ai_model_pulling", "")
     ai_ready = oll.get("ok") and (s["ollama_model"] in oll.get("models", []))
     return render(request, "settings.html", db, active="settings", s=s,
                   adb=device.adb_available(), adb_path=device.ADB,
                   ios_ok=ios.adb_available(), upload_dir=UPLOAD_DIR,
-                  db_url=str(engine.url), prov_status=prov_status, ollama=oll,
+                  db_url=str(engine.url), prov_status=prov_status,
+                  cloud_status=cloud_status, ollama=oll,
                   ai_pulling=ai_pulling, ai_ready=ai_ready)
 
 
@@ -1325,6 +1464,9 @@ def settings_save(
     llm_provider: str = Form("anthropic"),
     ollama_base_url: str = Form(""),
     ollama_model: str = Form(""),
+    geelark_app_id: str = Form(""),
+    geelark_api_key: str = Form(""),
+    geelark_base_url: str = Form(""),
 ):
     # Порожнє поле секрету = не змінювати (щоб не стирати збережений)
     if anthropic_api_key.strip():
@@ -1346,6 +1488,11 @@ def settings_save(
     set_setting(db, "instagram_user_id", instagram_user_id.strip())
     if instagram_access_token.strip():
         set_setting(db, "instagram_access_token", instagram_access_token.strip())
+    # Хмарні телефони (GeeLark). API-ключ — секрет: порожнє = не стирати.
+    set_setting(db, "geelark_app_id", geelark_app_id.strip())
+    if geelark_api_key.strip():
+        set_setting(db, "geelark_api_key", geelark_api_key.strip())
+    set_setting(db, "geelark_base_url", geelark_base_url.strip())
     db.commit()
     return RedirectResponse("/settings", status_code=303)
 

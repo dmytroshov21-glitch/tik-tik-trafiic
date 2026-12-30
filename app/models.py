@@ -81,6 +81,7 @@ class Emulator(Base):
     os = Column(String, default="android")  # android | ios
     type = Column(String, default="LDPlayer")
     provider = Column(String, default="manual")  # manual|local|redroid|geelark|vmos|…
+    cloud_id = Column(String)  # ід телефона у хмарного провайдера (ключ синхронізації)
     machine_id = Column(Integer, ForeignKey("machines.id"))
     adb_serial = Column(String)  # Android: 127.0.0.1:5555 / ip:port · iOS: UDID
     status = Column(String, default="offline")  # online/offline/running

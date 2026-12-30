@@ -20,6 +20,7 @@
       <label>Назва<input name="name" required placeholder="LD-01 / iPhone-01"></label>
       <label>ОС<select name="os">{% for o in os_types %}<option value="{{ o }}">{{ 'Android' if o=='android' else 'iPhone (iOS)' }}</option>{% endfor %}</select></label>
       <label>Тип<select name="type">{% for t in emulator_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+      <label>Провайдер<select name="provider">{% for p in cloud_providers %}<option>{{ p }}</option>{% endfor %}</select></label>
       <label>Машина<select name="machine_id"><option value="">—</option>{% for m in machines %}<option value="{{ m.id }}">{{ m.name }}</option>{% endfor %}</select></label>
       <label>ADB serial / iOS UDID<input name="adb_serial" placeholder="127.0.0.1:5555 або UDID"></label>
       <label>Статус<select name="status"><option>offline</option><option>online</option><option>running</option></select></label>
@@ -28,7 +29,27 @@
   </details>
 </div>
 
-<p class="hint">Кожен пристрій — це окремий «телефон», до якого чіпляєш проксі/VPN і відбиток. Для масштабованої керованої ферми рекомендую <b>redroid</b> (Android у Docker, керується через ADB); BlueStacks / LDPlayer / MEmu — простіший старт на Windows.</p>
+<details class="addform" open>
+  <summary>☁️ Хмарні телефони (синхронізація з провайдером)</summary>
+  <p class="hint" style="margin-top:0">Підтягнути список телефонів із хмарного сервісу й завести їх як пристрої автоматично. Ключі додаються в <a href="/settings">Налаштуваннях</a>.</p>
+  <form method="post" action="/emulators/cloud/sync" class="form" style="flex-direction:row;align-items:flex-end;gap:12px;flex-wrap:wrap">
+    <label style="flex:1;min-width:220px">Провайдер
+      <select name="provider_name">
+        {% for p in cloud_providers_ui %}
+        <option value="{{ p.name }}">{{ p.label }}{{ ' ✓' if p.configured else ' — не налаштовано' }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Синхронізувати з хмарою</button>
+  </form>
+  <ul class="hint" style="margin:8px 0 0">
+    {% for p in cloud_providers_ui %}
+    <li><b>{{ p.label }}</b> — <span class="badge dot e-{{ 'online' if p.configured else 'offline' }}">{{ 'готовий' if p.configured else 'потрібні ключі' }}</span></li>
+    {% endfor %}
+  </ul>
+</details>
+
+<p class="hint">Кожен пристрій — це окремий «телефон», до якого чіпляєш проксі/VPN і відбиток. Для масштабованої керованої ферми рекомендую <b>redroid</b> (Android у Docker, керується через ADB) або антидетект-хмару <b>GeeLark</b>; BlueStacks / LDPlayer / MEmu — простіший старт на Windows.</p>
 
 <h2>Машини</h2>
 {% if machines %}
@@ -47,16 +68,21 @@
 <h2>Пристрої <span class="count">{{ emulators|length }}</span></h2>
 {% if emulators %}
 <div class="tablewrap"><table>
-  <thead><tr><th>#</th><th>Назва</th><th>ОС</th><th>Тип</th><th>Машина</th><th>Серіал/UDID</th><th>Статус</th><th>Акаунти</th><th></th></tr></thead>
+  <thead><tr><th>#</th><th>Назва</th><th>ОС</th><th>Тип</th><th>Провайдер</th><th>Машина</th><th>Серіал/UDID</th><th>Статус</th><th>Акаунти</th><th></th></tr></thead>
   <tbody>
   {% for e in emulators %}
   <tr>
     <td class="dim">{{ e.id }}</td><td><b>{{ e.name }}</b></td>
     <td>{{ 'iPhone' if e.os=='ios' else 'Android' }}</td><td>{{ e.type }}</td>
+    <td>{{ e.provider or 'manual' }}{% if e.cloud_id %}<br><span class="dim" style="font-size:11px">☁ {{ e.cloud_id }}</span>{% endif %}</td>
     <td>{{ e.machine.name if e.machine else '—' }}</td><td class="dim">{{ e.adb_serial or '—' }}</td>
     <td><span class="badge dot e-{{ e.status }}">{{ e.status }}</span></td>
     <td>{{ e.accounts|length }}</td>
     <td class="r"><div class="row-actions">
+      {% if e.provider and e.provider != 'manual' %}
+      <form method="post" action="/emulators/{{ e.id }}/start"><button class="btn-ghost btn-sm">▶ Запустити</button></form>
+      <form method="post" action="/emulators/{{ e.id }}/stop"><button class="btn-ghost btn-sm">■ Зупинити</button></form>
+      {% endif %}
       <form method="post" action="/emulators/{{ e.id }}/check"><button class="btn-ghost btn-sm">Перевірити</button></form>
       <form method="post" action="/emulators/{{ e.id }}/delete" onsubmit="return confirm('Видалити?')"><button class="del">×</button></form>
     </div></td>

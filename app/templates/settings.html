@@ -74,6 +74,16 @@
     <label>Instagram User ID<input name="instagram_user_id" value="{{ s.instagram_user_id }}" placeholder="178414…"></label>
     <label>Instagram Access Token {% if s.instagram_access_token %}<span class="dim">(збережено)</span>{% endif %}<input name="instagram_access_token" type="password" autocomplete="off" placeholder="{{ '••••••' if s.instagram_access_token else 'EAAG…' }}"></label>
 
+    <h3 class="wide" style="margin:6px 0 0">☁️ Хмарні телефони</h3>
+    <div class="wide tool-status">
+      <div class="ts-item"><span class="badge dot {{ 'e-online' if cloud_status.geelark else 'e-offline' }}">GeeLark {{ 'готово' if cloud_status.geelark else 'не налашт.' }}</span></div>
+      <div class="ts-item"><span class="badge dot e-online">Мережевий ADB {{ 'готово' if cloud_status.netadb else '(потрібен adb)' }}</span></div>
+    </div>
+    <p class="wide hint">GeeLark → кабінет → <b>API</b>: скопіюй App ID і API Key. Після збереження йди в <a href="/emulators">Емулятори</a> → «Синхронізувати з хмарою».</p>
+    <label>GeeLark App ID<input name="geelark_app_id" value="{{ s.geelark_app_id }}" placeholder="App ID з кабінету GeeLark"></label>
+    <label>GeeLark API Key {% if s.geelark_api_key %}<span class="dim">(збережено)</span>{% endif %}<input name="geelark_api_key" type="password" autocomplete="off" placeholder="{{ '••••••' if s.geelark_api_key else 'API Key' }}"></label>
+    <label>GeeLark Base URL <span class="dim">(необов'язково)</span><input name="geelark_base_url" value="{{ s.geelark_base_url }}" placeholder="https://openapi.geelark.com"></label>
+
     <button type="submit">Зберегти</button>
   </form>
 </div>

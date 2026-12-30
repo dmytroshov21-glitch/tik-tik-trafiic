@@ -88,6 +88,11 @@ def connect(serial):
     return _run(["connect", serial], timeout=10)
 
 
+def disconnect(serial):
+    """Розірвати мережеве ADB-зʼєднання (для хмарних/мережевих телефонів)."""
+    return _run(["disconnect", serial], timeout=8)
+
+
 def is_connected(serial):
     return bool(serial) and serial in list_devices()
 
